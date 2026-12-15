@@ -266,3 +266,10 @@ body.compact td{padding:6px 8px}body.compact th{padding:7px 8px}body.compact .th
 .wk-r b{font-variant-numeric:tabular-nums}.wk-r small{font-size:10.5px;color:var(--ink3)}.wk-r:hover{border-color:var(--brand)}.wk-r.bad{border-color:color-mix(in srgb,var(--no) 45%,var(--line))}.wk-r.bad b{color:var(--no)}
 .wk-h{margin:22px 0 10px;font-size:14px;font-weight:650}.wk-legend{margin:10px 2px 0;line-height:1.55}
 table.wk-out{min-width:760px}.ddk{cursor:pointer}.ddk:hover{text-decoration:underline}
+
+/* global lead basis switch */
+.basis{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--sh1)}
+.basis span{font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);padding:0 6px 0 8px}
+.basis button{font:inherit;font-size:12.5px;font-weight:600;height:28px;padding:0 12px;border:0;border-radius:9px;background:none;color:var(--ink2);cursor:pointer;transition:background .15s,color .15s}
+.basis button:hover{color:var(--ink)}.basis button[aria-pressed="true"]{background:var(--brand,var(--accent));color:#fff}
+@media (max-width:760px){.basis span{display:none}.basis button{padding:0 9px}}
