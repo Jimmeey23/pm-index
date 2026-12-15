@@ -48,7 +48,7 @@ o as (select w.created_at, w.pk, case when bk.trial_at is not null then (bk.tria
 select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from ud),
 'r',(select string_agg(d||c||ch||case when ch='M' and mid ~ '^12025[0-9]{9}0493$' then 'm'||substr(mid,6,9) when ch='G' and gh is not null then 'g'||gh||'~'||i else 'u'||i end||case when n>1 or mem then '.'||n||case when mem then 'm' else '' end else '' end, ' ' order by created_at) from w),
 'nm',(select json_agg(json_build_array(coalesce(first_name,'')||' '||left(coalesce(last_name,''),1), coalesce(class_type,'')) order by created_at) from w),
-'o',(select json_agg(json_build_array(td, cn, rev, cd, j, hm, ms, sg) order by created_at) from o),
+'o',(select json_agg(json_build_array(td, cn, rev, cd, j, hm, ms, sg, created_at > (select max(synced_at) from momence_leads)) order by created_at) from o),
 'mw',(select json_agg(json_build_array(to_char(mwl.created_at at time zone 'Asia/Kolkata','MMDD'), case when mwl.host_id=33905 then 'B' else 'M' end, case when mwm.xc is null then null else to_char(mwm.xc at time zone 'Asia/Kolkata','MMDD') end) order by mwl.created_at) from mwl left join mwm on mwm.lead_id=mwl.lead_id),
 'ml',(select max(synced_at) from momence_leads),
 'it',(select json_agg(fi order by j) from its),
@@ -105,7 +105,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       const lead = { id: i, mo, dy, date: new Date(Date.UTC(yr, mo - 1, dy)), dk: m[1] + m[2], studio: m[3], ch: m[4], kt: m[5], kv: m[6], n: m[7] ? +m[7] : 1, member: !!m[8] };
       if (snap.nm && snap.nm[i]) { lead.name = snap.nm[i][0]; lead.cls = snap.nm[i][1]; }
       const o = snap.o && snap.o[i];
-      if (o) { lead.td = o[0]; lead.trial = o[0] != null && o[0] >= 0; lead.known = o[0] != null; lead.cv = o[1] || 0; lead.conv = lead.cv > 0; lead.rev = o[2] || 0; lead.cd = o[3]; lead.item = o[4] != null && snap.it ? snap.it[o[4]] : ""; lead.hasMember = !!o[5]; lead.ms = o[6] || ""; lead.stage = stageName(o[7], lead.ms); }
+      if (o) { lead.td = o[0]; lead.trial = o[0] != null && o[0] >= 0; lead.known = o[0] != null; lead.cv = o[1] || 0; lead.conv = lead.cv > 0; lead.rev = o[2] || 0; lead.cd = o[3]; lead.item = o[4] != null && snap.it ? snap.it[o[4]] : ""; lead.hasMember = !!o[5]; lead.ms = o[6] || ""; if (o[8] && lead.ms !== "w" && lead.ms !== "h") lead.ms = "p"; lead.stage = stageName(o[7], lead.ms); }
       else { lead.ms = ""; lead.stage = stageName(null, ""); lead.td = null; lead.trial = false; lead.known = false; lead.cv = 0; lead.conv = false; lead.rev = 0; lead.cd = null; lead.item = ""; lead.hasMember = lead.member; }
       Object.assign(lead, resolve(lead, snap.u || []));
       out.push(lead);
@@ -197,7 +197,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     if (f.stages && f.stages.length && !f.stages.includes(l.stage)) return false;
     if (f.sgroups && f.sgroups.length && !f.sgroups.includes(stageGroup(l.stage))) return false;
     if (f.momence && f.momence.length) { if (!f.momence.includes(msKind(l))) return false; }
-    else if (f.base === "mom" && msKind(l) !== "w") return false; // default: count only leads matched as Momence website leads
+    else if (f.base === "mom" && msKind(l) !== "w" && msKind(l) !== "p") return false; // default: count only leads matched as Momence website leads
     if (f.base === "plat" && l.ch !== "M" && l.ch !== "G") return false;
     if (f.member === "yes" && !l.hasMember) return false;
     if (f.member === "no" && l.hasMember) return false;
@@ -280,7 +280,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
         <div class="fbox-h mt"><b>How the ad was matched</b></div><div class="chips">${Object.entries(MATCHES).map(([k, v]) => chip("match", k, v)).join("")}</div>
         <div class="fbox-h mt"><b>City</b></div><div class="chips">${["Mumbai", "Bengaluru"].map((c) => chip("cities", c, c)).join("")}</div></div>
       <div class="fbox"><div class="fbox-h"><b>Count leads</b></div><div class="chips">${one("base", "mom", "Momence website leads")}${one("base", "plat", "Platform (Meta + Google sign-ups)")}${one("base", "all", "Backend (all unique sign-ups)")}</div>
-        <div class="fbox-h mt"><b>Momence lead status</b>${f.momence.length ? '<button class="lnk" data-clear="momence">Clear</button>' : ""}</div><div class="chips">${["w", "x", "o", "b", "a", "y", "n"].map((k) => chip("momence", k, MSK[k])).join("")}</div></div>
+        <div class="fbox-h mt"><b>Momence lead status</b>${f.momence.length ? '<button class="lnk" data-clear="momence">Clear</button>' : ""}</div><div class="chips">${["w", "p", "x", "o", "b", "a", "y", "n"].map((k) => chip("momence", k, MSK[k])).join("")}</div></div>
       <div class="fbox"><div class="fbox-h"><b>Momence profile</b></div><div class="chips">${one("member", "all", "Any")}${one("member", "yes", "Has one")}${one("member", "no", "None")}</div>
         <div class="fbox-h mt"><b>Form submissions</b></div><div class="chips">${one("repeat", "all", "Any")}${one("repeat", "no", "Once")}${one("repeat", "yes", "More than once")}</div>
         <div class="fbox-h mt"><b>Search leads and ads</b></div><input type="search" id="fq" value="${esc(f.q)}" placeholder="Name, class, campaign, ad set, ad" aria-label="Search leads and ads"><p class="muted sm">Press Enter to apply. Names are searchable when the page reads Supabase live.</p></div>
@@ -566,11 +566,12 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   // ---------- Momence lead reconciliation ----------
   // Momence website sources: 8082 (Mumbai account) and 11615 (Bengaluru account).
   const MSRC = { 3507: "Abandoned checkout", 267781: "Broadcast Message", 8076: "Client Referral", 7657: "Dashboard", 7658: "Endpoint (API)", 8078: "Enquiry on call", 147016: "Events - Stronger in 30", 8084: "Hosted Class", 10736: "Incoming call", 269681: "Incoming Message/Call", 14288: "Incoming sms", 14729: "Influencer Sign-up", 10737: "Missed call", 8085: "Outdoor Class", 7659: "Paid Meta Ads (FB/Instagram)", 212426: "Physique Kids", 297476: "Referred by MTP", 8083: "Social", 8081: "Social - Facebook", 8080: "Social - Instagram", 8077: "Staff Referral", 17263: "Staff Referral", 213149: "The Amazing Race Signups", 8079: "Walkin", 8082: "Website", 180573: "Website - AC", 100715: "Website - Diwali Detox", 32412: "Website Form", 11969: "Website - Pre/Post Natal", 8075: "WhatsApp Enquiry", 3851: "Abandoned checkout", 267782: "Broadcast Message", 11604: "Client Referral", 11594: "Dashboard", 11595: "Endpoint (API)", 147133: "Events - Stronger in 30", 11605: "Hosted Class", 24850: "Hosted Class", 11598: "Incoming call", 269433: "Incoming Message/Call", 14438: "Incoming sms", 11606: "Influencer Marketing", 11597: "Missed call", 11607: "Other", 11608: "Outdoor Class", 11596: "Paid Meta Ads (FB/Instagram)", 263443: "Plash Pilates", 11609: "Social", 11610: "Social - Facebook", 11611: "Social - Instagram", 11612: "Social Media", 11613: "Staff Referral", 213150: "The Amazing Race Signups", 92183: "the Studio by Copper + Cloves", 11614: "Walkin", 11615: "Website", 100716: "Website - Diwali Detox", 32413: "Website Form", 11616: "WhatsApp Enquiry" };
-  const MSK = { w: "In Momence", o: "In Momence under another source", x: "Existing Momence client", b: "Earlier Momence lead", a: "Momence lead dated later", y: "Momence profile, no lead", n: "Not found in Momence", u: "Not checked yet" };
-  const msKind = (l) => { const c = l.ms || ""; if (!c) return "u"; if (c === "w" || c === "h") return "w"; if (c[0] === "s") return "o"; return c[0]; };
+  const MSK = { p: "Waiting for Momence sync", w: "In Momence", o: "In Momence under another source", x: "Existing Momence client", b: "Earlier Momence lead", a: "Momence lead dated later", y: "Momence profile, no lead", n: "Not found in Momence", u: "Not checked yet" };
+  const msKind = (l) => { const c = l.ms || ""; if (!c) return "u"; if (c === "w" || c === "h") return "w"; if (c === "p") return "p"; if (c[0] === "s") return "o"; return c[0]; };
   function msReason(l) {
     const c = l.ms || "";
     if (!c) return "Not checked against Momence yet";
+    if (c === "p") return "Signed up after Momence last synced, so it is counted while Momence catches up";
     if (c === "w") return "In Momence as a website lead";
     if (c === "h") return "In Momence as a website lead, under the other city's account";
     if (c === "b") return "Duplicate of an earlier Momence website lead, so Momence kept the older lead and its date";
@@ -602,6 +603,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       ${r.narrowed ? '<p class="muted sm">Filters beyond period, studio and city apply to the leads here but not to Momence\'s count, so the two won\'t line up until you clear them.</p>' : ""}
       <table class="flat recon"><thead><tr><th>Unique sign-ups in this view</th><th class="num">Leads</th><th>Why</th></tr></thead><tbody>
       ${row("Matched as a Momence website lead", r.by.w || 0, f.base === "mom" ? "The only leads counted while the Count leads switch is on Momence matches" : "In both places", "ok", msdd("w"))}
+      ${r.by.p ? row("Waiting for Momence sync", r.by.p, "Signed up after Momence last synced; counted until Momence catches up", "", msdd("p")) : ""}
       ${r.by.x ? row("Already a Momence client", r.by.x, "Momence doesn't open a new lead for an existing client", "", msdd("x")) : ""}
       ${r.by.o ? row("In Momence under another source", r.by.o, srcTxt, "", msdd("o")) : ""}
       ${r.by.b ? row("Duplicate of an earlier Momence lead", r.by.b, "Momence kept the older lead and its date, so it counts in an earlier period", "", msdd("b")) : ""}
@@ -625,6 +627,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   }
   // Why a sign-up is not a Momence website lead, in plain words. Order is most to least actionable.
   const WK_WHY = {
+    p: ["Waiting for Momence sync", "Signed up after Momence last synced. Counted now; it will match once Momence catches up."],
     n: ["Not in Momence at all", "No Momence lead or client has this phone number or email. The website form did not reach Momence, or the person typed different contact details."],
     u: ["Not checked yet", "Momence lead data hasn't loaded for this sign-up. It will be checked on the next live refresh."],
     o: ["Logged under another source", "Momence has a lead for this person, but staff created it under a different source (for example WhatsApp or a walk-in), so it isn't counted as a website lead."],
@@ -697,10 +700,10 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   function wkPickFull(l, parts) {
     const [x, y, k, d1, k1, d2, k2] = parts, d = isoDay(l.date);
     if (d < x || d > y || !wkDimOk(l, d1, k1) || !wkDimOk(l, d2, k2)) return false;
-    if (k[0] === "o") { const p = k.slice(-1); return (p === "A" || l.ch === p) && (P_BASIS !== "mom" || msKind(l) === "w") && outBucket(l) === k.slice(1, -1); }
+    if (k[0] === "o") { const p = k.slice(-1); return (p === "A" || l.ch === p) && (P_BASIS !== "mom" || msKind(l) === "w" || msKind(l) === "p") && outBucket(l) === k.slice(1, -1); }
     if (l.ch !== "M" && l.ch !== "G") return false;
     const mk = msKind(l);
-    return { M: () => l.ch === "M" && (mk === "w" || P_BASIS !== "mom"), G: () => l.ch === "G" && (mk === "w" || P_BASIS !== "mom"), P: () => mk === "w" || P_BASIS !== "mom", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" }[k] ? { M: () => l.ch === "M" && (mk === "w" || P_BASIS !== "mom"), G: () => l.ch === "G" && (mk === "w" || P_BASIS !== "mom"), P: () => mk === "w" || P_BASIS !== "mom", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" }[k]() : k[0] === "r" ? mk === k.slice(1) : true;
+    return { M: () => l.ch === "M" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), G: () => l.ch === "G" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), P: () => mk === "w" || mk === "p" || P_BASIS !== "mom", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" && mk !== "p" }[k] ? { M: () => l.ch === "M" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), G: () => l.ch === "G" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), P: () => mk === "w" || mk === "p" || P_BASIS !== "mom", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" && mk !== "p" }[k]() : k[0] === "r" ? mk === k.slice(1) : true;
   }
   function wkRow(ls) {
     const c = { M: 0, G: 0, P: 0, S: 0, L: 0, U: 0, why: {}, src: {} };
@@ -708,7 +711,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       if (l.ch !== "M" && l.ch !== "G") continue;
       const k = msKind(l); c.S++;
       if (P_BASIS !== "mom") { c.P++; c[l.ch]++; }
-      if (k === "w") { if (P_BASIS === "mom") { c.P++; c[l.ch]++; } } else { (WK_LEGIT.has(k) ? c.L++ : c.U++); c.why[k] = (c.why[k] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other source"; c.src[n] = (c.src[n] || 0) + 1; } }
+      if (k === "w" || k === "p") { if (P_BASIS === "mom") { c.P++; c[l.ch]++; } if (k === "p") c.why.p = (c.why.p || 0) + 1; } else { (WK_LEGIT.has(k) ? c.L++ : c.U++); c.why[k] = (c.why[k] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other source"; c.src[n] = (c.src[n] || 0) + 1; } }
     }
     return c;
   }
@@ -770,11 +773,11 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     let grid = gridHTML("weekly", model, state);
     for (const [h, tip] of Object.entries(WK_TIP)) grid = grid.split(`title="${esc(h)}"`).join(`title="${esc(tip)}"`);
     const why = Object.keys(WK_WHY).filter((k) => tot.why[k]);
-    const chips = why.length ? `<div class="wk-why">${why.map((k) => `<button class="wk-r ${WK_LEGIT.has(k) ? "" : "bad"}"${ddw("r" + k)} title="${esc(WK_WHY[k][1])}"><b>${fmt(tot.why[k])}</b>${esc(WK_WHY[k][0])}<small>${WK_LEGIT.has(k) ? "legitimate · left out" : "unexplained"}</small></button>`).join("")}</div>` : "";
+    const chips = why.length ? `<div class="wk-why">${why.map((k) => `<button class="wk-r ${WK_LEGIT.has(k) || k === "p" ? "" : "bad"}"${ddw("r" + k)} title="${esc(WK_WHY[k][1])}"><b>${fmt(tot.why[k])}</b>${esc(WK_WHY[k][0])}<small>${k === "p" ? "counted · awaiting sync" : WK_LEGIT.has(k) ? "legitimate · left out" : "unexplained"}</small></button>`).join("")}</div>` : "";
     return `${kp}<div class="wk-table">${grid}</div>${chips}
       <p class="muted sm wk-legend">Momence is the source of truth: a lead counts only if it is a Momence website lead. Sign-ups Momence rightly doesn't show (existing clients, leads under another source, earlier or late website leads) are left out; anything else is an unexplained gap. Hover a column header for its definition; tap a row, tile or reason for the leads behind it.</p>
       <h3 class="wk-h">Where this week's ${P_BASIS === "mom" ? "Momence leads" : P_BASIS === "plat" ? "platform leads" : "sign-ups"} stand now, by source</h3>
-      ${srcOutcomeHTML(model.ls.filter((l) => P_BASIS !== "mom" || msKind(l) === "w"), (k, p) => ddw("o" + k + (p || "A")))}`;
+      ${srcOutcomeHTML(model.ls.filter((l) => P_BASIS !== "mom" || msKind(l) === "w" || msKind(l) === "p"), (k, p) => ddw("o" + k + (p || "A")))}`;
   }
 
   function quality(all, snap) {

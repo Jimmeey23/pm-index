@@ -36,7 +36,7 @@ o as (select w.created_at, w.pk, case when bk.trial_at is not null then (bk.tria
 select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from ud),
 'r',(select string_agg(d||c||ch||case when ch='M' and mid ~ '^12025[0-9]{9}0493$' then 'm'||substr(mid,6,9) when ch='G' and gh is not null then 'g'||gh||'~'||i else 'u'||i end||case when n>1 or mem then '.'||n||case when mem then 'm' else '' end else '' end, ' ' order by created_at) from w),
 'nm',(select json_agg(json_build_array(coalesce(first_name,'')||' '||left(coalesce(last_name,''),1), coalesce(class_type,'')) order by created_at) from w),
-'o',(select json_agg(json_build_array(td, cn, rev, cd, j, hm, ms, sg) order by created_at) from o),
+'o',(select json_agg(json_build_array(td, cn, rev, cd, j, hm, ms, sg, created_at > (select max(synced_at) from momence_leads)) order by created_at) from o),
 'mw',(select json_agg(json_build_array(to_char(mwl.created_at at time zone 'Asia/Kolkata','MMDD'), case when mwl.host_id=33905 then 'B' else 'M' end, case when mwm.xc is null then null else to_char(mwm.xc at time zone 'Asia/Kolkata','MMDD') end) order by mwl.created_at) from mwl left join mwm on mwm.lead_id=mwl.lead_id),
 'ml',(select max(synced_at) from momence_leads),
 'it',(select json_agg(fi order by j) from its),
