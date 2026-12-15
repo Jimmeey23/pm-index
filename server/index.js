@@ -22,8 +22,16 @@ const SHEETS = {
 };
 
 const LEADS_SQL = fs.readFileSync(path.join(here, "leads.sql"), "utf8");
+// Percent-encode the password so special characters (@ # / ? % :) work even if pasted raw
+function encodeDbUrl(u) {
+  const m = /^(postgres(?:ql)?:\/\/)([^:\/@]+):(.*)@([^@]+)$/.exec(String(u).trim().replace(/^["']|["']$/g, ""));
+  if (!m) return u;
+  let pw = m[3];
+  try { pw = decodeURIComponent(pw); } catch { /* raw % in password: encode as-is */ }
+  return m[1] + m[2] + ":" + encodeURIComponent(pw) + "@" + m[4];
+}
 const pool = process.env.DATABASE_URL
-  ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 3, ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false }, statement_timeout: 60000 })
+  ? new pg.Pool({ connectionString: encodeDbUrl(process.env.DATABASE_URL), max: 3, ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false }, statement_timeout: 60000 })
   : null;
 
 const cache = new Map();
