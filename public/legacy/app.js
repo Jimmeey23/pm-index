@@ -153,7 +153,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
 
   // ---------- filters ----------
   // f: period ("all" | "7" | "wk" | "30" | "mtd" | "custom"), from/to (YYYY-MM-DD for custom), and lists where empty means "any".
-  const EMPTY_F = () => ({ period: "all", from: "", to: "", studios: [], plats: [], cities: [], camps: [], sets: [], formats: [], match: [], outcome: [], items: [], momence: [], stages: [], sgroups: [], base: "all", member: "all", repeat: "all", cdMax: "", revMin: "", q: "" });
+  const EMPTY_F = () => ({ period: "all", from: "", to: "", studios: [], plats: [], cities: [], camps: [], sets: [], formats: [], match: [], outcome: [], items: [], momence: [], stages: [], sgroups: [], base: "mom", member: "all", repeat: "all", cdMax: "", revMin: "", q: "" });
   const OUTCOMES = { trial: "Attended a trial", notrial: "No trial yet", unknown: "Visit data not loaded", conv: "Bought a pack or membership", notconv: "Not converted yet" };
   const MATCHES = { exact: "Exact ad (id or click id)", utm: "UTM names only", none: "No ad match" };
   const formatOf = (l) => l.ctype || (l.plat === "Google" ? "Search ad" : l.plat === "Other" ? "No ad" : "Unknown format");
@@ -677,34 +677,99 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     return `<div class="scroll"><table class="flat wk wk-out"><thead><tr><th class="wk-first">Source</th><th class="num">Leads</th>${OUTB.map(([k, h]) => `<th class="num" title="${esc(OUTB_DEF[k])}">${h}</th>`).join("")}</tr></thead><tbody>${body || '<tr><td colspan="8" class="muted">No leads in this view.</td></tr>'}</tbody><tfoot>${row("All sources", cnt(ls), "A", "tot")}</tfoot></table></div>
       <p class="muted sm wk-legend">${OUTB.map(([k, h]) => `<b>${h}:</b> ${esc(OUTB_DEF[k])}`).join(" ")} Each lead sits in one column, so the columns add up to Leads.</p>`;
   }
-  function weeklyHTML(all, f, ref, off) {
-    off = off || 0;
-    const [a, b] = weekRange(ref, off), [pa, pb] = weekRange(ref, off + 1), ls = wkLeads(all, f, a, b), prev = weeklyCounts(wkLeads(all, f, pa, pb));
-    const iso = isoDay, rng = iso(a) + "|" + iso(b);
+  // Legitimate reasons Momence has no website lead for a sign-up: these leads are left out, not counted as a gap.
+  const WK_LEGIT = new Set(["o", "x", "b", "a", "y"]);
+  const WK_DIMS = {
+    day: ["Day", (l) => isoDay(l.date), (k) => new Date(k + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })],
+    studio: ["Studio", (l) => l.studio, (k) => (STUDIOS[k] || [k])[0]],
+    city: ["City", (l) => cityOf(l), (k) => k],
+    plat: ["Platform", (l) => l.ch, (k) => PLAT[k] || k],
+    camp: ["Campaign", (l) => l.campKey || "", (k, l) => (l && l.camp) || "No campaign"],
+    set: ["Ad set or ad group", (l) => l.setKey || "", (k, l) => (l && l.set) || "No ad set"],
+    sgroup: ["Stage group", (l) => stageGroup(l.stage), (k) => k],
+    stage: ["Momence stage", (l) => l.stage, (k) => k]
+  };
+  const wkDimOk = (l, dim, key) => !dim || String(WK_DIMS[dim][1](l)) === String(key);
+  function wkPickFull(l, parts) {
+    const [x, y, k, d1, k1, d2, k2] = parts, d = isoDay(l.date);
+    if (d < x || d > y || !wkDimOk(l, d1, k1) || !wkDimOk(l, d2, k2)) return false;
+    if (k[0] === "o") { const p = k.slice(-1); return (p === "A" || l.ch === p) && msKind(l) === "w" && outBucket(l) === k.slice(1, -1); }
+    if (l.ch !== "M" && l.ch !== "G") return false;
+    const mk = msKind(l);
+    return { M: () => l.ch === "M" && mk === "w", G: () => l.ch === "G" && mk === "w", P: () => mk === "w", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" }[k] ? { M: () => l.ch === "M" && mk === "w", G: () => l.ch === "G" && mk === "w", P: () => mk === "w", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" }[k]() : k[0] === "r" ? mk === k.slice(1) : true;
+  }
+  function wkRow(ls) {
+    const c = { M: 0, G: 0, P: 0, S: 0, L: 0, U: 0, why: {}, src: {} };
+    for (const l of ls) {
+      if (l.ch !== "M" && l.ch !== "G") continue;
+      const k = msKind(l); c.S++;
+      if (k === "w") { c.P++; c[l.ch]++; } else { (WK_LEGIT.has(k) ? c.L++ : c.U++); c.why[k] = (c.why[k] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other source"; c.src[n] = (c.src[n] || 0) + 1; } }
+    }
+    return c;
+  }
+  const wkWhyText = (c) => Object.keys(WK_WHY).filter((k) => c.why[k]).map((k) => `${c.why[k]} ${WK_WHY[k][0].toLowerCase()}${k === "o" && Object.keys(c.src).length ? " (" + Object.entries(c.src).map(([s2, v]) => s2 + " " + v).join(", ") + ")" : ""}`).join(" · ");
+  function wkState(state) { const u = state.ui; u.wk = u.wk || 0; u.wkBy = u.wkBy || "day"; u.wkSplit = u.wkSplit || ""; u.wkQ = u.wkQ || ""; u.wkHide = u.wkHide !== false; return u; }
+  function weeklyModel(state) {
+    const u = wkState(state), { all, f, ref, snap } = state, [a, b] = weekRange(ref, u.wk), ls = wkLeads(all, f, a, b), rng = isoDay(a) + "|" + isoDay(b);
+    const D = WK_DIMS[u.wkBy], S = u.wkSplit && u.wkSplit !== u.wkBy ? WK_DIMS[u.wkSplit] : null;
+    const m = new Map();
+    for (const l of ls) { if (l.ch !== "M" && l.ch !== "G") continue; const k1 = String(D[1](l)), k2 = S ? String(S[1](l)) : ""; const key = k1 + "\u0001" + k2; if (!m.has(key)) m.set(key, { k1, k2, ls: [] }); m.get(key).ls.push(l); }
+    if (u.wkBy === "day") for (let d = +a; d <= +b; d += 864e5) { const k1 = isoDay(new Date(d)); if (!S && !m.has(k1 + "\u0001")) m.set(k1 + "\u0001", { k1, k2: "", ls: [] }); }
+    // Momence website leads are known by day and city only
+    const mwOk = !!(snap && snap.mw) && (u.wkBy === "day" || u.wkBy === "city") && (!S || S === WK_DIMS.city || S === WK_DIMS.day);
+    const cityOk = (h) => { const want = new Set(); f.studios.forEach((s2) => want.add(STUDIOS[s2][1])); f.cities.forEach((c2) => want.add(c2)); return !want.size || want.has(h === "B" ? "Bengaluru" : "Mumbai"); };
+    const mw = mwOk ? snap.mw.filter((x) => { const d = mwDay(x[0]); return d >= a && d <= b && cityOk(x[1]); }) : [];
+    const mwKey = (x, dim) => (dim === WK_DIMS.day ? isoDay(mwDay(x[0])) : x[1] === "B" ? "Bengaluru" : "Mumbai");
+    const q = u.wkQ.toLowerCase(), rows = [], meta = [];
+    for (const r of [...m.values()].sort((x, y) => (u.wkBy === "day" ? (x.k1 < y.k1 ? -1 : x.k1 > y.k1 ? 1 : 0) : y.ls.length - x.ls.length) || (x.k2 < y.k2 ? -1 : 1))) {
+      const c = wkRow(r.ls), l0 = r.ls[0], lab = D[2](r.k1, l0), slab = S ? S[2](r.k2, l0) : "";
+      if (u.wkHide && !c.S && u.wkBy !== "day") continue;
+      if (q && !(lab + " " + slab).toLowerCase().includes(q)) continue;
+      const mws = mwOk ? mw.filter((x) => mwKey(x, D) === r.k1 && (!S || mwKey(x, S) === r.k2)) : null;
+      const momIn = mws ? mws.filter((x) => x[2] && mwDay(x[2]) >= a && mwDay(x[2]) <= b).length : null;
+      rows.push([lab].concat(S ? [slab] : []).concat([c.M, c.G, c.P, c.S, c.L, c.U, c.S ? c.P / (c.S - c.L || 1) : null, mws ? mws.length : null, mws ? mws.length - momIn : null, wkWhyText(c)]));
+      const dk = [rng.split("|")[0], rng.split("|")[1], "P", u.wkBy, r.k1].concat(S ? [u.wkSplit, r.k2] : []).join("|");
+      meta.push({ dd: { d: "wk", v: dk, m: "leads" }, k1: r.k1, k2: r.k2, sortKey: u.wkBy === "day" ? r.k1 : null, g: S ? { [S[0]]: null } : {} });
+    }
+    const cols = [{ h: D[0], t: "text", w: 22, group: false }].concat(S ? [{ h: S[0], t: "text", w: 18 }] : []).concat([
+      { h: "Meta leads", t: "int" }, { h: "Google leads", t: "int" }, { h: "Platform leads", t: "int" }, { h: "Sign-ups (backend)", t: "int" },
+      { h: "Left out, legitimate", t: "int" }, { h: "Unexplained gap", t: "int" }, { h: "Match rate", t: "pct", nosum: true },
+      { h: "Momence website leads", t: "int" }, { h: "Momence, no sign-up", t: "int" }, { h: "Reasons", t: "text", w: 60, group: false }]);
+    return { title: "Weekly lead reconciliation", firstLabel: D[0], cols, rows, meta, sum: true, range: [a, b], ls, mwOk };
+  }
+  const WK_TIP = {
+    "Meta leads": "Meta sign-ups that are Momence website leads", "Google leads": "Google sign-ups that are Momence website leads", "Platform leads": "Meta plus Google, as counted in Momence. This is the number every other table uses.",
+    "Sign-ups (backend)": "Every unique Meta and Google sign-up on the website, before checking Momence", "Left out, legitimate": "Sign-ups Momence rightly doesn't show as a new website lead: existing clients, leads logged under another source, earlier or late website leads, profiles without a lead",
+    "Unexplained gap": "Sign-ups with no Momence record at all, or not checked yet. These need follow-up.", "Match rate": "Platform leads divided by sign-ups after leaving out the legitimate cases",
+    "Momence website leads": "All Momence website-source leads created on these days (Mumbai 8082, Bengaluru 11615), from any form. Shown by day or city only.", "Momence, no sign-up": "Momence website leads with no sign-up on these pages in this week", Reasons: "Why each left-out sign-up isn't a Momence website lead"
+  };
+  function weeklyCtlHTML(state) {
+    const u = wkState(state), [a, b] = weekRange(state.ref, u.wk);
     const dfmt = (d) => d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-    const ddw = (r, k, extra) => DD("wk", r + "|" + k + (extra || ""), "leads");
-    const n = (v, r, k) => `<span class="ddk"${ddw(r, k)} tabindex="0">${fmt(v)}</span>`;
-    const why = (c, r) => {
-      const e = Object.keys(WK_WHY).filter((k) => c.why[k]);
-      if (!e.length) return c.P ? '<span class="tag ok">All matched</span>' : '<span class="muted">–</span>';
-      return `<div class="wk-why">${e.map((k) => `<span class="wk-r ddk"${ddw(r, "r" + k)} tabindex="0" title="${esc(WK_WHY[k][1])}"><b>${fmt(c.why[k])}</b> ${esc(WK_WHY[k][0])}${k === "o" && Object.keys(c.src).length ? `<small>${Object.entries(c.src).sort((p, q) => q[1] - p[1]).map(([s2, v]) => esc(s2) + " " + v).join(", ")}</small>` : ""}</span>`).join("")}</div>`;
-    };
-    const cells = (c, r) => `<td class="num">${n(c.M, r, "M")}</td><td class="num">${n(c.G, r, "G")}</td><td class="num wk-p">${n(c.P, r, "P")}</td><td class="num">${n(c.bm, r, "bm")}<span class="muted sm">${pct(c.bm, c.P)}</span></td><td class="num${c.bx ? " wk-bad" : ""}">${n(c.bx, r, "bx")}</td><td class="num">${n(c.mm, r, "mm")}<span class="muted sm">${pct(c.mm, c.P)}</span></td><td class="num${c.mx ? " wk-warn" : ""}">${n(c.mx, r, "mx")}</td><td>${why(c, r)}</td>`;
-    let rows = "";
-    for (let d = +a; d <= +b; d += 864e5) { const day = new Date(d), r = iso(day) + "|" + iso(day); rows += `<tr><td class="wk-first">${dfmt(day)}</td>${cells(weeklyCounts(ls.filter((l) => +l.date === d)), r)}</tr>`; }
-    const tot = weeklyCounts(ls);
-    const delta = (cur, was, good) => { if (!was) return '<small class="muted">no leads the week before</small>'; const ch = (cur - was) / was, up = ch >= 0; return `<small class="${(up === good) ? "wk-up" : "wk-dn"}">${up ? "▲" : "▼"} ${Math.abs(Math.round(ch * 100))}% vs previous week (${fmt(was)})</small>`; };
-    const rate = (x, y) => (y ? x / y : 0), rdelta = (cur, was) => { const d2 = Math.round((cur - was) * 100); return `<small class="${d2 >= 0 ? "wk-up" : "wk-dn"}">${d2 >= 0 ? "▲" : "▼"} ${Math.abs(d2)} pts vs previous week</small>`; };
-    const topWhy = Object.keys(WK_WHY).filter((k) => tot.why[k]).sort((p, q) => tot.why[q] - tot.why[p])[0];
-    const tile = (lab, val, sub, k) => `<div class="wk-k ddk"${k ? ddw(rng, k) : ""} tabindex="0"><span>${lab}</span><b>${val}</b>${sub}</div>`;
-    const kp = `<div class="wk-ks">${tile("Platform leads", fmt(tot.P), delta(tot.P, prev.P, true), "P")}${tile("Meta / Google", `${fmt(tot.M)} / ${fmt(tot.G)}`, `<small class="muted">${pct(tot.M, tot.P)} from Meta</small>`, "")}${tile("Found in Momence", pct(tot.bm, tot.P), prev.P ? rdelta(rate(tot.bm, tot.P), rate(prev.bm, prev.P)) : "", "bm")}${tile("Website lead in Momence", pct(tot.mm, tot.P), prev.P ? rdelta(rate(tot.mm, tot.P), rate(prev.mm, prev.P)) : "", "mm")}${tile("Biggest gap", topWhy ? fmt(tot.why[topWhy]) : "0", `<small class="muted">${topWhy ? esc(WK_WHY[topWhy][0]) : "nothing unmatched"}</small>`, topWhy ? "r" + topWhy : "")}</div>`;
-    const head = `<thead><tr><th class="wk-first">Day</th><th class="num">Meta leads</th><th class="num">Google leads</th><th class="num" title="Meta plus Google">Platform leads</th><th class="num" title="Platform leads found in Momence by phone number or email, under any lead or client record">Backend matched</th><th class="num" title="Platform leads with no Momence record of any kind">Backend mismatched</th><th class="num" title="Platform leads that are a Momence website lead (source 8082 Mumbai, 11615 Bengaluru) created within 2 days of sign-up">Momence matched</th><th class="num" title="Platform leads that are not a Momence website lead; reasons on the right">Momence not matched</th><th class="wk-why-h">Why not matched in Momence</th></tr></thead>`;
-    return `<div class="tools"><div class="tabs"><button data-wk="${off + 1}" aria-label="Previous week">‹ Prev</button><button aria-pressed="true">${dfmt(a)} – ${dfmt(b)}</button><button data-wk="${Math.max(0, off - 1)}"${off ? "" : " disabled"} aria-label="Next week">Next ›</button>${off ? '<button data-wk="0">Latest week</button>' : ""}</div></div>
-      ${kp}
-      <div class="scroll"><table class="flat wk">${head}<tbody>${rows}</tbody><tfoot><tr class="tot"><td class="wk-first">Week total</td>${cells(tot, rng)}</tr></tfoot></table></div>
-      <p class="muted sm wk-legend"><b>Backend matched</b>: the sign-up's phone number or email exists in Momence under any lead or client record. <b>Momence matched</b>: it is a Momence <i>website</i> lead created within 2 days of the sign-up. Hover a reason for what it means; tap any number for the leads behind it.</p>
-      <h3 class="wk-h">Where these leads stand now, by source</h3>
-      ${srcOutcomeHTML(ls, (k, p) => ddw(rng, "o" + k + (p || "A")))}`;
+    const opt = (v, lab, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(lab)}</option>`;
+    return `<div class="wk-bar"><div class="wk-nav"><button class="wk-btn" data-wk="${u.wk + 1}" aria-label="Previous week">‹</button><span class="wk-range"><small>Reporting week</small>${dfmt(a)} – ${dfmt(b)}</span><button class="wk-btn" data-wk="${Math.max(0, u.wk - 1)}"${u.wk ? "" : " disabled"} aria-label="Next week">›</button>${u.wk ? '<button class="wk-link" data-wk="0">Latest</button>' : ""}</div>
+      <div class="wk-ctl"><label><span>Rows</span><select id="wkby">${Object.entries(WK_DIMS).map(([k, d]) => opt(k, d[0], u.wkBy === k)).join("")}</select></label>
+      <label><span>Split by</span><select id="wksplit">${opt("", "No split", !u.wkSplit)}${Object.entries(WK_DIMS).filter(([k]) => k !== u.wkBy).map(([k, d]) => opt(k, d[0], u.wkSplit === k)).join("")}</select></label>
+      <label class="wk-q"><span>Filter rows</span><input id="wkq" type="search" placeholder="Type to filter…" value="${esc(u.wkQ)}"></label>
+      <label class="wk-chk"><input type="checkbox" id="wkhide"${u.wkHide ? " checked" : ""}> Hide empty rows</label></div></div>`;
+  }
+  function weeklyHTML(state) {
+    const u = wkState(state), model = weeklyModel(state), [a, b] = model.range, prevState = Object.assign({}, state, { ui: Object.assign({}, u, { wk: u.wk + 1 }) });
+    const tot = wkRow(model.ls), prev = wkRow(weeklyModel(prevState).ls), rng = isoDay(a) + "|" + isoDay(b);
+    const ddw = (k) => DD("wk", rng + "|" + k, "leads");
+    const delta = (cur, was) => { if (!was) return '<small class="muted">no leads the week before</small>'; const ch = (cur - was) / was; return `<small class="${ch >= 0 ? "wk-up" : "wk-dn"}">${ch >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(ch * 100))}% vs previous week</small>`; };
+    const tile = (lab, val, sub, k, cls) => `<button class="wk-k ${cls || ""}"${k ? ddw(k) : ""}><span>${lab}</span><b>${val}</b>${sub}</button>`;
+    const legitTop = Object.keys(WK_WHY).filter((k) => WK_LEGIT.has(k) && tot.why[k]).sort((p, q) => tot.why[q] - tot.why[p]).map((k) => `${tot.why[k]} ${WK_WHY[k][0].toLowerCase()}`).slice(0, 2).join(", ");
+    const kp = `<div class="wk-ks">${tile("Platform leads", fmt(tot.P), delta(tot.P, prev.P), "P", "hero")}${tile("Meta / Google", `${fmt(tot.M)}<em>/</em>${fmt(tot.G)}`, `<small class="muted">${pct(tot.M, tot.P)} from Meta</small>`, "P")}${tile("Sign-ups (backend)", fmt(tot.S), `<small class="muted">${fmt(tot.S - tot.P)} not counted</small>`, "S")}${tile("Left out, legitimate", fmt(tot.L), `<small class="muted">${esc(legitTop || "none")}</small>`, "L")}${tile("Unexplained gap", fmt(tot.U), tot.U ? '<small class="wk-dn">needs follow-up</small>' : '<small class="wk-up">nothing unexplained</small>', "U", tot.U ? "bad" : "good")}</div>`;
+    // reuse the grid for sorting and grouping; add tooltips to headers
+    let grid = gridHTML("weekly", model, state);
+    for (const [h, tip] of Object.entries(WK_TIP)) grid = grid.split(`title="${esc(h)}"`).join(`title="${esc(tip)}"`);
+    const why = Object.keys(WK_WHY).filter((k) => tot.why[k]);
+    const chips = why.length ? `<div class="wk-why">${why.map((k) => `<button class="wk-r ${WK_LEGIT.has(k) ? "" : "bad"}"${ddw("r" + k)} title="${esc(WK_WHY[k][1])}"><b>${fmt(tot.why[k])}</b>${esc(WK_WHY[k][0])}<small>${WK_LEGIT.has(k) ? "legitimate · left out" : "unexplained"}</small></button>`).join("")}</div>` : "";
+    return `${kp}<div class="wk-table">${grid}</div>${chips}
+      <p class="muted sm wk-legend">Momence is the source of truth: a lead counts only if it is a Momence website lead. Sign-ups Momence rightly doesn't show (existing clients, leads under another source, earlier or late website leads) are left out; anything else is an unexplained gap. Hover a column header for its definition; tap a row, tile or reason for the leads behind it.</p>
+      <h3 class="wk-h">Where this week's Momence leads stand now, by source</h3>
+      ${srcOutcomeHTML(model.ls.filter((l) => msKind(l) === "w"), (k, p) => ddw("o" + k + (p || "A")))}`;
   }
 
   function quality(all, snap) {
@@ -727,7 +792,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     VIEW.clear();
     return {
       filters: filterPanel(all, f, ref, state.ui.open, leads.length, state.ui.fopen),
-      kpis: kpis(all, leads, f, ref, snap), weekly: weeklyHTML(all, f, ref, state.ui.wk || 0), srcout: srcOutcomeHTML(leads, (k, p) => k === "n" ? DD(p && p !== "A" ? "plat" : "all", p && p !== "A" ? p : "", "leads") : DD("out", k, "leads", p && p !== "A" ? p : undefined)), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
+      kpis: kpis(all, leads, f, ref, snap), wkctl: weeklyCtlHTML(state), weekly: weeklyHTML(state), srcout: srcOutcomeHTML(leads, (k, p) => k === "n" ? DD(p && p !== "A" ? "plat" : "all", p && p !== "A" ? p : "", "leads") : DD("out", k, "leads", p && p !== "A" ? p : undefined)), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
       ads: gridHTML("ads", tableModel("ads", state), state), cre: gridHTML("cre", tableModel("cre", state), state),
       camps: gridHTML("camps", tableModel("camps", state), state), buys: purchases(leads, snap, state), google: gridHTML("google", tableModel("google", state), state), stages: gridHTML("stages", tableModel("stages", state), state), feed: gridHTML("feed", tableModel("feed", state), state), quality: quality(all, snap)
     };
@@ -758,7 +823,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const v = spec.v;
     const fn = { all: () => true, ad: (l) => l.adKey === v, cre: (l) => creKey(l) === v, camp: (l) => l.campKey === v, set: (l) => l.setKey === v, studio: (l) => l.studio === v,
       plat: (l) => l.ch === v, day: (l) => isoDay(l.date) === v && (!spec.p || l.ch === spec.p), item: (l) => l.conv && l.item === v, ms: (l) => msKind(l) === v, stage: (l) => l.stage === v, sgroup: (l) => stageGroup(l.stage) === v, lead: (l) => String(l.id) === String(v), fmt: (l) => formatOf(l) === v, out: (l) => outBucket(l) === v && (!spec.p || l.ch === spec.p),
-      wk: (l) => { const [x, y, k] = String(v).split("|"), d = isoDay(l.date); if (d < x || d > y) return false; if (k[0] === "o") { const p = k.slice(-1); return (p === "A" || l.ch === p) && outBucket(l) === k.slice(1, -1); } return wkPick(l, k); } }[spec.d] || (() => true);
+      wk: (l) => wkPickFull(l, String(v).split("|")) }[spec.d] || (() => true);
     return leads.filter(fn);
   }
   function ddTitle(spec, sub) {
@@ -776,8 +841,9 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       case "ms": return ["Momence lead status", MSK[spec.v] || spec.v, "Unique leads in this view"];
       case "out": return ["Lead outcome", (OUTB.find((o) => o[0] === spec.v) || ["", spec.v])[1], (spec.p ? PLAT[spec.p] + " · " : "") + OUTB_DEF[spec.v]];
       case "wk": { const [x, y, k] = String(spec.v).split("|"), dl = (z) => new Date(z + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
-        const lab = k[0] === "o" ? (k.slice(-1) === "A" ? "" : PLAT[k.slice(-1)] + " · ") + (OUTB.find((o) => o[0] === k.slice(1, -1)) || ["", ""])[1] : k[0] === "r" ? WK_WHY[k.slice(1)][0] : { A: "All leads", M: "Meta leads", G: "Google leads", P: "Platform leads", bm: "Backend matched", bx: "Backend mismatched", mm: "Momence matched", mx: "Momence not matched" }[k];
-        return ["Weekly reconciliation", lab, (x === y ? dl(x) : dl(x) + " to " + dl(y)) + (k[0] === "r" ? " · " + WK_WHY[k.slice(1)][1] : k[0] === "o" ? " · " + OUTB_DEF[k.slice(1, -1)] : "")]; }
+        const lab = k[0] === "o" ? (k.slice(-1) === "A" ? "" : PLAT[k.slice(-1)] + " · ") + (OUTB.find((o) => o[0] === k.slice(1, -1)) || ["", ""])[1] : k[0] === "r" ? WK_WHY[k.slice(1)][0] : { M: "Meta leads", G: "Google leads", P: "Platform leads", S: "Sign-ups (backend)", L: "Left out, legitimate", U: "Unexplained gap" }[k];
+        const parts = String(spec.v).split("|"); const sub2 = sub[0]; const ctxs = [3, 5].filter((i) => parts[i]).map((i) => WK_DIMS[parts[i]][2](parts[i + 1], sub2)).join(" · ");
+        return ["Weekly reconciliation", lab + (ctxs ? " · " + ctxs : ""), (x === y ? dl(x) : dl(x) + " to " + dl(y)) + (k[0] === "r" ? " · " + WK_WHY[k.slice(1)][1] : k[0] === "o" ? " · " + OUTB_DEF[k.slice(1, -1)] : "")]; }
       case "lead": return ["Lead", l.name || "Sign-up on " + (l.date ? l.date.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : ""), (STUDIOS[l.studio] || [""])[0]];
       default: return ["Overview", "All leads in this view", "Everything the filters above leave in"];
     }
@@ -1055,7 +1121,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   const MKEY = { Leads: "leads", "Real leads": "leads", Trials: "trials", "Trial rate": "trate", Converted: "conv", "Lead to conversion": "crate", Revenue: "rev", Spend: "spend", "Cost per lead": "cpl", "Cost per trial": "cpt", "Cost per conversion": "cac", ROAS: "roas" };
   const SHORT = { "Lead to conversion": "Lead → conv.", "Cost per lead": "CPL", "Cost per trial": "Cost / trial", "Cost per conversion": "CAC", "Leads with visit data": "With visits", "Ad set or ad group": "Ad set / group", "Google's conversions": "Google's count", "Form submissions": "Forms", "Momence profile": "Momence", "Days to trial": "Days to trial", "Days to buy": "Days to buy", "First purchase": "First purchase" };
   const GDEF = { camps: { g: ["Campaign", "Ad set or ad group"], closed: true }, google: { g: ["Campaign"] }, stages: { g: ["Stage group"] } };
-  const SDEF = { ads: ["Leads", -1], cre: ["Leads", -1], camps: ["Leads", -1], google: ["Spend", -1], feed: ["Signed up", -1], studios: ["Leads", -1], stages: ["Leads", -1], funnel: ["Leads", -1], buys: ["Count", -1] };
+  const SDEF = { weekly: [null, 1], ads: ["Leads", -1], cre: ["Leads", -1], camps: ["Leads", -1], google: ["Spend", -1], feed: ["Signed up", -1], studios: ["Leads", -1], stages: ["Leads", -1], funnel: ["Leads", -1], buys: ["Count", -1] };
   function gridUI(state, id) {
     state.grid = state.grid || {};
     if (!state.grid[id]) { const d = GDEF[id] || {}; state.grid[id] = { sort: (SDEF[id] || [null, -1]).slice(), g: (d.g || []).slice(), closedAll: !!d.closed, flip: {}, all: false }; }
@@ -1693,8 +1759,12 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
       if (t.id === "ffrom" || t.id === "fto") { const fr = $("#ffrom").value, to = $("#fto").value; f.period = "custom"; f.from = fr; f.to = to; draw(); return; }
       if (t.matches("[data-num]")) { const v = t.value.trim(); f[t.dataset.num] = v === "" || isNaN(+v) || +v < 0 ? "" : String(+v); draw(); return; }
       if (t.id === "fq") { f.q = t.value.trim(); draw(); return; }
+      if (t.id === "wkby") { state.ui.wkBy = t.value; if (state.ui.wkSplit === t.value) state.ui.wkSplit = ""; if (state.grid) delete state.grid.weekly; draw(); return; }
+      if (t.id === "wksplit") { state.ui.wkSplit = t.value; if (state.grid) delete state.grid.weekly; draw(); return; }
+      if (t.id === "wkhide") { state.ui.wkHide = t.checked; draw(); return; }
     });
     document.addEventListener("input", (e) => {
+      if (e.target.id === "wkq") { state.ui.wkQ = e.target.value; document.getElementById("x-weekly").innerHTML = weeklyHTML(state); return; }
       if (e.target.id === "adq") { state.q = e.target.value; const h = renderAll(state); document.getElementById("x-ads").innerHTML = h.ads; document.getElementById("x-cre").innerHTML = h.cre; return; }
       if (e.target.matches("[data-search]")) { searches[e.target.dataset.search] = e.target.value; applySearch(e.target.dataset.search, e.target.value); }
     });
