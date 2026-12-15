@@ -223,3 +223,6 @@ body.compact td{padding:6px 8px}body.compact th{padding:7px 8px}body.compact .th
 .foot{border-top:1px solid var(--line);padding-top:16px;margin-top:40px}
 @media (max-width:760px){.hide-s{display:none}.tb-in{flex-wrap:wrap}.status{display:none}.card>h2{padding-right:0}.ctools{position:static;justify-content:flex-end;margin:-6px 0 6px}.ctools button{opacity:1}.card .exp{right:auto}.hero-in{padding-top:22px}}
 @media print{.topbar,.ctools,.totop,.pal{display:none!important}.rv{opacity:1;transform:none}.filters{position:static}}
+
+/* free scrolling: table wrappers scroll sideways only and pass vertical wheel/touch to the page */
+.scroll{overflow-y:hidden;overscroll-behavior:auto;touch-action:auto}.snav-in{overscroll-behavior-x:contain}

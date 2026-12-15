@@ -36,7 +36,7 @@
   function mark(id) {
     links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + id));
     const on = links.find((a) => a.classList.contains("on"));
-    if (on && ink) { ink.style.left = on.offsetLeft + 10 + "px"; ink.style.width = on.offsetWidth - 20 + "px"; if (on.scrollIntoView) on.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    if (on && ink) { ink.style.left = on.offsetLeft + 10 + "px"; ink.style.width = on.offsetWidth - 20 + "px"; const bar = on.parentElement; if (bar && bar.scrollWidth > bar.clientWidth) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < bar.scrollLeft) bar.scrollLeft = l - 12; else if (r > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = r - bar.clientWidth + 12; } }
   }
   const targets = links.map((a) => document.getElementById(a.getAttribute("href").slice(1))).filter(Boolean);
   function spy() { let cur = targets[0] && targets[0].id; for (const t of targets) { if (t.getBoundingClientRect().top < 170) cur = t.id; } if (cur && cur !== spy.cur) { spy.cur = cur; mark(cur); } }
