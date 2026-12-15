@@ -612,6 +612,39 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       ${r.momNone ? row("No sign-up on these pages", r.momNone, "Came from another website form or was added in Momence by hand", "") : ""}
       </tbody><tfoot><tr class="tot"><td>Total Momence website leads</td><td class="num">${fmt(r.mom)}</td><td></td></tr></tfoot></table>`;
   }
+  // ---------- Weekly reconciliation (Overview) ----------
+  // Reporting week runs Wednesday to Tuesday. Offset 0 is the week ending on the latest Tuesday on or before the data date.
+  function weekRange(ref, off) {
+    const t = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate()), back = (new Date(t).getUTCDay() + 5) % 7;
+    const end = new Date(t - (back + 7 * (off || 0)) * 864e5);
+    return [new Date(+end - 6 * 864e5), end];
+  }
+  const WK_MS = { x: "existing client", o: "other source", b: "earlier Momence lead", a: "recorded later", y: "profile, no lead", n: "not found", u: "not checked" };
+  function weeklyCounts(ls) {
+    const r = { M: 0, G: 0, plat: 0, bm: 0, bx: 0, mm: 0, mx: 0, why: {}, src: {} };
+    for (const l of ls) {
+      if (l.ch !== "M" && l.ch !== "G") continue;
+      r[l.ch]++; r.plat++;
+      if (l.match === "exact") r.bm++; else { r.bx++; const k = l.match === "utm" || l.match === "id" ? "UTM names only" : "no ad id"; r.why[k] = (r.why[k] || 0) + 1; }
+      const k = msKind(l);
+      if (k === "w") r.mm++; else { r.mx++; const t = WK_MS[k]; r.why[t] = (r.why[t] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other"; r.src[n] = (r.src[n] || 0) + 1; } }
+    }
+    return r;
+  }
+  function weeklyHTML(all, f, ref, off) {
+    const [a, b] = weekRange(ref, off), fb = Object.assign({}, f, { base: "all", momence: [] });
+    const ls = all.filter((l) => l.date >= a && l.date <= b && matchNonDate(l, fb));
+    const dfmt = (d) => d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    const why = (r) => { const e = Object.entries(r.why).sort((p, q) => q[1] - p[1]); if (!e.length) return "–"; return e.map(([k, v]) => `${v} ${esc(k)}${k === "other source" && Object.keys(r.src).length ? " (" + Object.entries(r.src).map(([s2, n]) => esc(s2) + " " + n).join(", ") + ")" : ""}`).join("; "); };
+    const cells = (r) => `<td class="num">${fmt(r.M)}</td><td class="num">${fmt(r.G)}</td><td class="num"><b>${fmt(r.plat)}</b></td><td class="num">${fmt(r.bm)}</td><td class="num">${fmt(r.bx)}</td><td class="num">${fmt(r.mm)}</td><td class="num">${fmt(r.mx)}</td><td class="muted sm">${why(r)}</td>`;
+    let rows = "";
+    for (let d = +a; d <= +b; d += 864e5) { const day = new Date(d); rows += `<tr><td>${dfmt(day)}</td>${cells(weeklyCounts(ls.filter((l) => +l.date === d)))}</tr>`; }
+    const tot = weeklyCounts(ls);
+    return `<div class="tools"><div class="tabs"><button data-wk="${(off || 0) + 1}" aria-label="Previous week">‹ Prev</button><button aria-pressed="true">${dfmt(a)} – ${dfmt(b)}</button><button data-wk="${Math.max(0, (off || 0) - 1)}"${off ? "" : " disabled"} aria-label="Next week">Next ›</button></div></div>
+      <div class="scroll"><table class="flat recon weekly"><thead><tr><th>Day</th><th class="num">Meta leads</th><th class="num">Google leads</th><th class="num">Platform leads</th><th class="num">Backend matched</th><th class="num">Backend mismatched</th><th class="num">Momence matched</th><th class="num">Momence not matched</th><th>Reasons</th></tr></thead>
+      <tbody>${rows}</tbody><tfoot><tr class="tot"><td>Week</td>${cells(tot)}</tr></tfoot></table></div>`;
+  }
+
   function quality(all, snap) {
     const metaNoId = all.filter((l) => l.plat === "Meta" && l.match !== "exact"), tmpl = all.filter((l) => l.campKey === "M{}").length, noUtm = all.filter((l) => l.campKey === "M-").length;
     const gExact = all.filter((l) => l.plat === "Google" && l.match === "exact").length, noMem = all.filter((l) => !l.hasMember).length;
@@ -632,7 +665,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     VIEW.clear();
     return {
       filters: filterPanel(all, f, ref, state.ui.open, leads.length, state.ui.fopen),
-      kpis: kpis(all, leads, f, ref, snap), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
+      kpis: kpis(all, leads, f, ref, snap), weekly: weeklyHTML(all, f, ref, state.ui.wk || 0), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
       ads: gridHTML("ads", tableModel("ads", state), state), cre: gridHTML("cre", tableModel("cre", state), state),
       camps: gridHTML("camps", tableModel("camps", state), state), buys: purchases(leads, snap, state), google: gridHTML("google", tableModel("google", state), state), stages: gridHTML("stages", tableModel("stages", state), state), feed: gridHTML("feed", tableModel("feed", state), state), quality: quality(all, snap)
     };
@@ -1580,6 +1613,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
       if (e.target.closest("#fmore")) { state.ui.open = !state.ui.open; draw(); return; }
       const c = e.target.closest("tr.c"); if (c) { const tb = c.parentElement; tb.dataset.open = tb.dataset.open === "1" ? "0" : "1"; return; }
       const th = e.target.closest("th[data-sort]"); if (th) { const t = th.dataset.t, k = th.dataset.sort, cur = state.sort[t]; state.sort[t] = [k, cur[0] === k ? -cur[1] : (k === "name" ? 1 : -1)]; draw(); return; }
+      const wk = e.target.closest("[data-wk]"); if (wk) { state.ui.wk = +wk.dataset.wk; draw(); return; }
       const ml = e.target.closest("[data-min]"); if (ml) { state.minLeads = +ml.dataset.min; draw(); }
     });
     document.addEventListener("change", (e) => {
