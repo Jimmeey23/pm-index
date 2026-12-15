@@ -619,30 +619,92 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const end = new Date(t - (back + 7 * (off || 0)) * 864e5);
     return [new Date(+end - 6 * 864e5), end];
   }
-  const WK_MS = { x: "existing client", o: "other source", b: "earlier Momence lead", a: "recorded later", y: "profile, no lead", n: "not found", u: "not checked" };
+  // Why a sign-up is not a Momence website lead, in plain words. Order is most to least actionable.
+  const WK_WHY = {
+    n: ["Not in Momence at all", "No Momence lead or client has this phone number or email. The website form did not reach Momence, or the person typed different contact details."],
+    u: ["Not checked yet", "Momence lead data hasn't loaded for this sign-up. It will be checked on the next live refresh."],
+    o: ["Logged under another source", "Momence has a lead for this person, but staff created it under a different source (for example WhatsApp or a walk-in), so it isn't counted as a website lead."],
+    x: ["Already a Momence client", "The person was already a Momence client before signing up, so Momence didn't open a new lead."],
+    b: ["Earlier website lead kept", "The person was already a Momence website lead from an earlier sign-up. Momence kept the older lead, so it counts in an earlier week."],
+    a: ["Website lead created late", "Momence created the website lead more than 2 days after the sign-up, so it lands in a later week."],
+    y: ["Profile but no lead", "The person has a Momence profile but no lead record under any source."]
+  };
+  // Where each lead stands now. Buckets don't overlap, so they add up to the lead count.
+  const OUTB = [["sched", "Trials scheduled"], ["done", "Trials completed"], ["disq", "Disqualified"], ["conv", "Converted"], ["lost", "Lost"], ["open", "Open"]];
+  const OUTB_DEF = { sched: "Trial booked in Momence and not attended yet.", done: "Attended a trial (checked in) or Momence stage says trial completed, and hasn't bought yet.", disq: "Can't be worked: invalid number, wrong contact, language barrier, outside the city or wanted virtual classes.", conv: "Bought a qualifying pack or membership, or Momence stage is Membership sold.", lost: "Not interested, dropped, or stopped responding.", open: "Still being worked: new enquiry, contacted, did not answer yet, or no stage set." };
+  function outBucket(l) {
+    const g = stageGroup(l.stage), k = (l.stage || "").toLowerCase();
+    if (l.conv || g === "Membership sold") return "conv";
+    if (l.trial || g === "Trial done") return "done";
+    if (g === "Trial booked") return "sched";
+    if (/invalid|wrong|language barrier|virtual|outside|out of city|other city|disqualif|spam|duplicate|test/.test(k)) return "disq";
+    if (g === "Not interested or lost" || /unresponsive|not interested|dropped|lost|no response/.test(k)) return "lost";
+    return "open";
+  }
+  // Cell keys used by weekly drill-down: M, G, P (Meta+Google), bm/bx backend, mm/mx Momence, r<kind> reason, o<bucket><plat>
+  function wkPick(l, k) {
+    if (k === "A") return true;
+    if (k === "M" || k === "G") return l.ch === k;
+    if (l.ch !== "M" && l.ch !== "G") return false;
+    const mk = msKind(l);
+    if (k === "P") return true;
+    if (k === "bm") return mk !== "n" && mk !== "u";
+    if (k === "bx") return mk === "n" || mk === "u";
+    if (k === "mm") return mk === "w";
+    if (k === "mx") return mk !== "w";
+    if (k[0] === "r") return mk === k.slice(1);
+    return true;
+  }
+  function wkLeads(all, f, a, b) { const fb = Object.assign({}, f, { base: "all", momence: [] }); return all.filter((l) => l.date >= a && l.date <= b && matchNonDate(l, fb)); }
   function weeklyCounts(ls) {
-    const r = { M: 0, G: 0, plat: 0, bm: 0, bx: 0, mm: 0, mx: 0, why: {}, src: {} };
+    const r = { M: 0, G: 0, P: 0, bm: 0, bx: 0, mm: 0, mx: 0, why: {}, src: {} };
     for (const l of ls) {
       if (l.ch !== "M" && l.ch !== "G") continue;
-      r[l.ch]++; r.plat++;
-      if (l.match === "exact") r.bm++; else { r.bx++; const k = l.match === "utm" || l.match === "id" ? "UTM names only" : "no ad id"; r.why[k] = (r.why[k] || 0) + 1; }
+      r[l.ch]++; r.P++;
       const k = msKind(l);
-      if (k === "w") r.mm++; else { r.mx++; const t = WK_MS[k]; r.why[t] = (r.why[t] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other"; r.src[n] = (r.src[n] || 0) + 1; } }
+      if (k === "n" || k === "u") r.bx++; else r.bm++;
+      if (k === "w") r.mm++; else { r.mx++; r.why[k] = (r.why[k] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other source"; r.src[n] = (r.src[n] || 0) + 1; } }
     }
     return r;
   }
+  // Source x outcome table. dd(bucket, plat) returns the drill attribute for a cell.
+  function srcOutcomeHTML(ls, dd) {
+    const plats = ["M", "G", "O"].filter((p) => ls.some((l) => l.ch === p));
+    const cnt = (sub) => { const c = { n: sub.length }; OUTB.forEach(([k]) => (c[k] = 0)); sub.forEach((l) => c[outBucket(l)]++); return c; };
+    const cell = (c, k, p, tot) => `<td class="num"><span class="ddk"${dd(k, p)} tabindex="0">${fmt(c[k])}</span>${k !== "n" && tot ? `<span class="muted sm">${pct(c[k], tot)}</span>` : ""}</td>`;
+    const row = (lab, c, p, cls) => `<tr class="${cls || ""}"><td class="wk-first">${p && p !== "A" ? `<span class="dot d${p}"></span>` : ""}${lab}</td>${cell(c, "n", p)}${OUTB.map(([k]) => cell(c, k, p, c.n)).join("")}</tr>`;
+    const body = plats.map((p) => row(PLAT[p], cnt(ls.filter((l) => l.ch === p)), p)).join("");
+    return `<div class="scroll"><table class="flat wk wk-out"><thead><tr><th class="wk-first">Source</th><th class="num">Leads</th>${OUTB.map(([k, h]) => `<th class="num" title="${esc(OUTB_DEF[k])}">${h}</th>`).join("")}</tr></thead><tbody>${body || '<tr><td colspan="8" class="muted">No leads in this view.</td></tr>'}</tbody><tfoot>${row("All sources", cnt(ls), "A", "tot")}</tfoot></table></div>
+      <p class="muted sm wk-legend">${OUTB.map(([k, h]) => `<b>${h}:</b> ${esc(OUTB_DEF[k])}`).join(" ")} Each lead sits in one column, so the columns add up to Leads.</p>`;
+  }
   function weeklyHTML(all, f, ref, off) {
-    const [a, b] = weekRange(ref, off), fb = Object.assign({}, f, { base: "all", momence: [] });
-    const ls = all.filter((l) => l.date >= a && l.date <= b && matchNonDate(l, fb));
+    off = off || 0;
+    const [a, b] = weekRange(ref, off), [pa, pb] = weekRange(ref, off + 1), ls = wkLeads(all, f, a, b), prev = weeklyCounts(wkLeads(all, f, pa, pb));
+    const iso = isoDay, rng = iso(a) + "|" + iso(b);
     const dfmt = (d) => d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-    const why = (r) => { const e = Object.entries(r.why).sort((p, q) => q[1] - p[1]); if (!e.length) return "–"; return e.map(([k, v]) => `${v} ${esc(k)}${k === "other source" && Object.keys(r.src).length ? " (" + Object.entries(r.src).map(([s2, n]) => esc(s2) + " " + n).join(", ") + ")" : ""}`).join("; "); };
-    const cells = (r) => `<td class="num">${fmt(r.M)}</td><td class="num">${fmt(r.G)}</td><td class="num"><b>${fmt(r.plat)}</b></td><td class="num">${fmt(r.bm)}</td><td class="num">${fmt(r.bx)}</td><td class="num">${fmt(r.mm)}</td><td class="num">${fmt(r.mx)}</td><td class="muted sm">${why(r)}</td>`;
+    const ddw = (r, k, extra) => DD("wk", r + "|" + k + (extra || ""), "leads");
+    const n = (v, r, k) => `<span class="ddk"${ddw(r, k)} tabindex="0">${fmt(v)}</span>`;
+    const why = (c, r) => {
+      const e = Object.keys(WK_WHY).filter((k) => c.why[k]);
+      if (!e.length) return c.P ? '<span class="tag ok">All matched</span>' : '<span class="muted">–</span>';
+      return `<div class="wk-why">${e.map((k) => `<span class="wk-r ddk"${ddw(r, "r" + k)} tabindex="0" title="${esc(WK_WHY[k][1])}"><b>${fmt(c.why[k])}</b> ${esc(WK_WHY[k][0])}${k === "o" && Object.keys(c.src).length ? `<small>${Object.entries(c.src).sort((p, q) => q[1] - p[1]).map(([s2, v]) => esc(s2) + " " + v).join(", ")}</small>` : ""}</span>`).join("")}</div>`;
+    };
+    const cells = (c, r) => `<td class="num">${n(c.M, r, "M")}</td><td class="num">${n(c.G, r, "G")}</td><td class="num wk-p">${n(c.P, r, "P")}</td><td class="num">${n(c.bm, r, "bm")}<span class="muted sm">${pct(c.bm, c.P)}</span></td><td class="num${c.bx ? " wk-bad" : ""}">${n(c.bx, r, "bx")}</td><td class="num">${n(c.mm, r, "mm")}<span class="muted sm">${pct(c.mm, c.P)}</span></td><td class="num${c.mx ? " wk-warn" : ""}">${n(c.mx, r, "mx")}</td><td>${why(c, r)}</td>`;
     let rows = "";
-    for (let d = +a; d <= +b; d += 864e5) { const day = new Date(d); rows += `<tr><td>${dfmt(day)}</td>${cells(weeklyCounts(ls.filter((l) => +l.date === d)))}</tr>`; }
+    for (let d = +a; d <= +b; d += 864e5) { const day = new Date(d), r = iso(day) + "|" + iso(day); rows += `<tr><td class="wk-first">${dfmt(day)}</td>${cells(weeklyCounts(ls.filter((l) => +l.date === d)), r)}</tr>`; }
     const tot = weeklyCounts(ls);
-    return `<div class="tools"><div class="tabs"><button data-wk="${(off || 0) + 1}" aria-label="Previous week">‹ Prev</button><button aria-pressed="true">${dfmt(a)} – ${dfmt(b)}</button><button data-wk="${Math.max(0, (off || 0) - 1)}"${off ? "" : " disabled"} aria-label="Next week">Next ›</button></div></div>
-      <div class="scroll"><table class="flat recon weekly"><thead><tr><th>Day</th><th class="num">Meta leads</th><th class="num">Google leads</th><th class="num">Platform leads</th><th class="num">Backend matched</th><th class="num">Backend mismatched</th><th class="num">Momence matched</th><th class="num">Momence not matched</th><th>Reasons</th></tr></thead>
-      <tbody>${rows}</tbody><tfoot><tr class="tot"><td>Week</td>${cells(tot)}</tr></tfoot></table></div>`;
+    const delta = (cur, was, good) => { if (!was) return '<small class="muted">no leads the week before</small>'; const ch = (cur - was) / was, up = ch >= 0; return `<small class="${(up === good) ? "wk-up" : "wk-dn"}">${up ? "▲" : "▼"} ${Math.abs(Math.round(ch * 100))}% vs previous week (${fmt(was)})</small>`; };
+    const rate = (x, y) => (y ? x / y : 0), rdelta = (cur, was) => { const d2 = Math.round((cur - was) * 100); return `<small class="${d2 >= 0 ? "wk-up" : "wk-dn"}">${d2 >= 0 ? "▲" : "▼"} ${Math.abs(d2)} pts vs previous week</small>`; };
+    const topWhy = Object.keys(WK_WHY).filter((k) => tot.why[k]).sort((p, q) => tot.why[q] - tot.why[p])[0];
+    const tile = (lab, val, sub, k) => `<div class="wk-k ddk"${k ? ddw(rng, k) : ""} tabindex="0"><span>${lab}</span><b>${val}</b>${sub}</div>`;
+    const kp = `<div class="wk-ks">${tile("Platform leads", fmt(tot.P), delta(tot.P, prev.P, true), "P")}${tile("Meta / Google", `${fmt(tot.M)} / ${fmt(tot.G)}`, `<small class="muted">${pct(tot.M, tot.P)} from Meta</small>`, "")}${tile("Found in Momence", pct(tot.bm, tot.P), prev.P ? rdelta(rate(tot.bm, tot.P), rate(prev.bm, prev.P)) : "", "bm")}${tile("Website lead in Momence", pct(tot.mm, tot.P), prev.P ? rdelta(rate(tot.mm, tot.P), rate(prev.mm, prev.P)) : "", "mm")}${tile("Biggest gap", topWhy ? fmt(tot.why[topWhy]) : "0", `<small class="muted">${topWhy ? esc(WK_WHY[topWhy][0]) : "nothing unmatched"}</small>`, topWhy ? "r" + topWhy : "")}</div>`;
+    const head = `<thead><tr><th class="wk-first">Day</th><th class="num">Meta leads</th><th class="num">Google leads</th><th class="num" title="Meta plus Google">Platform leads</th><th class="num" title="Platform leads found in Momence by phone number or email, under any lead or client record">Backend matched</th><th class="num" title="Platform leads with no Momence record of any kind">Backend mismatched</th><th class="num" title="Platform leads that are a Momence website lead (source 8082 Mumbai, 11615 Bengaluru) created within 2 days of sign-up">Momence matched</th><th class="num" title="Platform leads that are not a Momence website lead; reasons on the right">Momence not matched</th><th class="wk-why-h">Why not matched in Momence</th></tr></thead>`;
+    return `<div class="tools"><div class="tabs"><button data-wk="${off + 1}" aria-label="Previous week">‹ Prev</button><button aria-pressed="true">${dfmt(a)} – ${dfmt(b)}</button><button data-wk="${Math.max(0, off - 1)}"${off ? "" : " disabled"} aria-label="Next week">Next ›</button>${off ? '<button data-wk="0">Latest week</button>' : ""}</div></div>
+      ${kp}
+      <div class="scroll"><table class="flat wk">${head}<tbody>${rows}</tbody><tfoot><tr class="tot"><td class="wk-first">Week total</td>${cells(tot, rng)}</tr></tfoot></table></div>
+      <p class="muted sm wk-legend"><b>Backend matched</b>: the sign-up's phone number or email exists in Momence under any lead or client record. <b>Momence matched</b>: it is a Momence <i>website</i> lead created within 2 days of the sign-up. Hover a reason for what it means; tap any number for the leads behind it.</p>
+      <h3 class="wk-h">Where these leads stand now, by source</h3>
+      ${srcOutcomeHTML(ls, (k, p) => ddw(rng, "o" + k + (p || "A")))}`;
   }
 
   function quality(all, snap) {
@@ -665,7 +727,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     VIEW.clear();
     return {
       filters: filterPanel(all, f, ref, state.ui.open, leads.length, state.ui.fopen),
-      kpis: kpis(all, leads, f, ref, snap), weekly: weeklyHTML(all, f, ref, state.ui.wk || 0), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
+      kpis: kpis(all, leads, f, ref, snap), weekly: weeklyHTML(all, f, ref, state.ui.wk || 0), srcout: srcOutcomeHTML(leads, (k, p) => k === "n" ? DD(p && p !== "A" ? "plat" : "all", p && p !== "A" ? p : "", "leads") : DD("out", k, "leads", p && p !== "A" ? p : undefined)), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
       ads: gridHTML("ads", tableModel("ads", state), state), cre: gridHTML("cre", tableModel("cre", state), state),
       camps: gridHTML("camps", tableModel("camps", state), state), buys: purchases(leads, snap, state), google: gridHTML("google", tableModel("google", state), state), stages: gridHTML("stages", tableModel("stages", state), state), feed: gridHTML("feed", tableModel("feed", state), state), quality: quality(all, snap)
     };
@@ -695,7 +757,8 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   function ddSubset(spec, leads) {
     const v = spec.v;
     const fn = { all: () => true, ad: (l) => l.adKey === v, cre: (l) => creKey(l) === v, camp: (l) => l.campKey === v, set: (l) => l.setKey === v, studio: (l) => l.studio === v,
-      plat: (l) => l.ch === v, day: (l) => isoDay(l.date) === v && (!spec.p || l.ch === spec.p), item: (l) => l.conv && l.item === v, ms: (l) => msKind(l) === v, stage: (l) => l.stage === v, sgroup: (l) => stageGroup(l.stage) === v, lead: (l) => String(l.id) === String(v), fmt: (l) => formatOf(l) === v }[spec.d] || (() => true);
+      plat: (l) => l.ch === v, day: (l) => isoDay(l.date) === v && (!spec.p || l.ch === spec.p), item: (l) => l.conv && l.item === v, ms: (l) => msKind(l) === v, stage: (l) => l.stage === v, sgroup: (l) => stageGroup(l.stage) === v, lead: (l) => String(l.id) === String(v), fmt: (l) => formatOf(l) === v, out: (l) => outBucket(l) === v && (!spec.p || l.ch === spec.p),
+      wk: (l) => { const [x, y, k] = String(v).split("|"), d = isoDay(l.date); if (d < x || d > y) return false; if (k[0] === "o") { const p = k.slice(-1); return (p === "A" || l.ch === p) && outBucket(l) === k.slice(1, -1); } return wkPick(l, k); } }[spec.d] || (() => true);
     return leads.filter(fn);
   }
   function ddTitle(spec, sub) {
@@ -711,6 +774,10 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       case "item": return ["First purchase", spec.v, "Converted leads whose first qualifying purchase this was"];
       case "fmt": return ["Ad format", spec.v, ""];
       case "ms": return ["Momence lead status", MSK[spec.v] || spec.v, "Unique leads in this view"];
+      case "out": return ["Lead outcome", (OUTB.find((o) => o[0] === spec.v) || ["", spec.v])[1], (spec.p ? PLAT[spec.p] + " · " : "") + OUTB_DEF[spec.v]];
+      case "wk": { const [x, y, k] = String(spec.v).split("|"), dl = (z) => new Date(z + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+        const lab = k[0] === "o" ? (k.slice(-1) === "A" ? "" : PLAT[k.slice(-1)] + " · ") + (OUTB.find((o) => o[0] === k.slice(1, -1)) || ["", ""])[1] : k[0] === "r" ? WK_WHY[k.slice(1)][0] : { A: "All leads", M: "Meta leads", G: "Google leads", P: "Platform leads", bm: "Backend matched", bx: "Backend mismatched", mm: "Momence matched", mx: "Momence not matched" }[k];
+        return ["Weekly reconciliation", lab, (x === y ? dl(x) : dl(x) + " to " + dl(y)) + (k[0] === "r" ? " · " + WK_WHY[k.slice(1)][1] : k[0] === "o" ? " · " + OUTB_DEF[k.slice(1, -1)] : "")]; }
       case "lead": return ["Lead", l.name || "Sign-up on " + (l.date ? l.date.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : ""), (STUDIOS[l.studio] || [""])[0]];
       default: return ["Overview", "All leads in this view", "Everything the filters above leave in"];
     }
@@ -729,7 +796,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   }
   function weekStart(d) { const dow = (d.getUTCDay() + 4) % 7; return new Date(d - dow * 864e5); }
   function drillHTML(spec, state) {
-    const { all, f, ref } = state, base = spec.d === "lead" ? all : filterLeads(all, spec.d === "ms" ? Object.assign({}, f, { base: "all" }) : f, ref);
+    const { all, f, ref } = state, base = spec.d === "lead" ? all : spec.d === "wk" ? wkLeads(all, f, new Date(String(spec.v).split("|")[0] + "T00:00:00Z"), new Date(String(spec.v).split("|")[1] + "T00:00:00Z")) : filterLeads(all, spec.d === "ms" ? Object.assign({}, f, { base: "all" }) : f, ref);
     const sub = ddSubset(spec, base), s = stats(sub), [kind, name, ctx] = ddTitle(spec, sub);
     const m = METRIC[spec.m] || METRIC.leads, spend = ddSpend(spec, sub, f, state.ref);
     const focus = spec.show || (["trials", "trate", "cpt"].includes(spec.m) ? "trials" : ["conv", "crate", "rev", "cac", "roas"].includes(spec.m) ? "conv" : "all");
@@ -752,6 +819,8 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
         + (spec.d !== "studio" ? barsBlock("By studio", cnt((l) => l.studio, (l, k) => STUDIOS[k][0], (k) => DD("studio", k, spec.m)), s.leads) : "")
         + (spec.d !== "plat" && spec.d !== "ad" && spec.d !== "set" ? barsBlock("By platform", cnt((l) => l.ch, (l, k) => PLAT[k], (k) => DD("plat", k, spec.m)), s.leads, "sM") : "")
         + barsBlock("Outcome", outc, s.leads)
+        + barsBlock("Where they stand now", OUTB.map(([k, h]) => [h, sub.filter((l) => outBucket(l) === k).length, null, ""]).filter((x) => x[1]), s.leads)
+        + (spec.d === "wk" ? barsBlock("Momence match", Object.keys(MSK).map((k) => [MSK[k], sub.filter((l) => msKind(l) === k).length, null, ""]).filter((x) => x[1]), s.leads) : "")
         + (!["ad", "day"].includes(spec.d) ? barsBlock("Top ads", cnt((l) => (l.plat === "Other" ? "" : l.adKey), (l) => l.ad, (k) => DD("ad", k, spec.m)).slice(0, 8), s.leads, "sM") : "")
         + (spec.d === "camp" ? barsBlock("Ad sets", cnt((l) => l.setKey, (l) => l.set, (k) => DD("set", k, spec.m)).slice(0, 8), s.leads, "sM") : "")
         + (spec.d !== "day" ? barsBlock("By week (Wed to Tue)", weeks, s.leads) : "")
@@ -761,7 +830,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       const list = listSrc.slice().reverse().slice(0, 150);
       body += `<div class="dd-sec"><h4>Leads <span class="dd-tabs">${[["all", "All"], ["trials", "Trials"], ["conv", "Converted"]].map(([k, lab]) => `<button data-ddshow="${k}" aria-pressed="${focus === k}">${lab}</button>`).join("")}</span><button class="lnk" data-ddexport="xlsx">Excel</button><button class="lnk" data-ddexport="csv">CSV</button></h4>
         <table class="flat dd-t"><thead><tr><th>Date</th>${state.live ? "<th>Lead</th>" : ""}<th>Studio</th><th>Ad</th><th>Outcome</th></tr></thead><tbody>${list.map((l) => `<tr${DD("lead", l.id, "lead")}><td class="nowrap">${l.dy} ${l.date.toLocaleString("en", { month: "short", timeZone: "UTC" })}</td>${state.live ? `<td>${esc(l.name || "")}</td>` : ""}<td>${esc(STUDIOS[l.studio][0])}</td><td class="clip">${esc(l.ad)}</td><td class="nowrap">${l.conv ? `<span class="tag ok">${inr(l.rev)}</span>` : l.trial ? '<span class="tag mid">trial</span>' : l.known ? '<span class="muted sm">no visit</span>' : '<span class="muted sm">–</span>'}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">None in this slice.</td></tr>`}</tbody></table>${listSrc.length > 150 ? `<p class="muted sm">Showing the newest 150 of ${fmt(listSrc.length)}. Export for all.</p>` : ""}</div>`;
-      const apply = { camp: "Show only this campaign", set: "Show only this ad set", studio: "Show only this studio", plat: "Show only this platform", item: "Show only these buyers", day: "Show only this day", ad: "Search the page for this ad", cre: "Search the page for this creative", fmt: "Show only this format", ms: "Show only these leads", stage: "Show only this stage", sgroup: "Show only this stage group" }[spec.d];
+      const apply = { wk: "Show these days in the whole page", out: spec.p ? "Show only this platform" : null, camp: "Show only this campaign", set: "Show only this ad set", studio: "Show only this studio", plat: "Show only this platform", item: "Show only these buyers", day: "Show only this day", ad: "Search the page for this ad", cre: "Search the page for this creative", fmt: "Show only this format", ms: "Show only these leads", stage: "Show only this stage", sgroup: "Show only this stage group" }[spec.d];
       if (apply) body += `<div class="dd-acts"><button data-ddapply="1">${apply}</button></div>`;
     }
     return `<div class="dd-card" role="dialog" aria-modal="true" aria-label="${esc(kind)} detail"><div class="dd-head"><div><div class="dd-kind">${esc(kind)} · ${esc(m[0])}</div><h3>${esc(name)}</h3>${ctx ? `<div class="muted sm">${esc(ctx)}</div>` : ""}</div><button class="lb-x dd-x" data-ddclose="1" aria-label="Close">×</button></div>
@@ -771,6 +840,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const f = state.f, sub = ddSubset(spec, filterLeads(state.all, spec.d === "ms" ? Object.assign({}, f, { base: "all" }) : f, state.ref)), l = sub[0] || {};
     if (spec.d === "camp") f.camps = [spec.v]; else if (spec.d === "set") f.sets = [spec.v]; else if (spec.d === "studio") f.studios = [spec.v]; else if (spec.d === "plat") f.plats = [spec.v];
     else if (spec.d === "item") { f.items = [spec.v]; } else if (spec.d === "day") { f.period = "custom"; f.from = spec.v; f.to = spec.v; } else if (spec.d === "fmt") f.formats = [spec.v]; else if (spec.d === "ms") f.momence = [spec.v]; else if (spec.d === "stage") f.stages = [spec.v]; else if (spec.d === "sgroup") f.sgroups = [spec.v];
+    else if (spec.d === "wk") { const [x, y] = String(spec.v).split("|"); f.period = "custom"; f.from = x; f.to = y; f.base = "all"; } else if (spec.d === "out" && spec.p) f.plats = [spec.p];
     else if (spec.d === "ad" && l.ad) f.q = l.ad; else if (spec.d === "cre") f.q = spec.v.split("|").slice(1).join("|").split(" · ").pop();
   }
 
