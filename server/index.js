@@ -73,7 +73,9 @@ app.get("/api/sheets/:name", async (req, res) => {
   }
 });
 
-if (isProd) {
+if (process.env.VERCEL) {
+  // On Vercel, api/index.js serves this app as a function; static files come from dist
+} else if (isProd) {
   const dist = path.join(root, "dist");
   app.use(express.static(dist, { maxAge: "1h", index: false }));
   app.get("*", (_req, res) => res.sendFile(path.join(dist, "index.html")));
@@ -83,4 +85,6 @@ if (isProd) {
   app.use(vite.middlewares);
 }
 
-app.listen(PORT, () => console.log(`Physique 57 ad attribution running on http://localhost:${PORT} (${isProd ? "production" : "development"})`));
+if (!process.env.VERCEL) app.listen(PORT, () => console.log(`Physique 57 ad attribution running on http://localhost:${PORT} (${isProd ? "production" : "development"})`));
+
+export default app;
