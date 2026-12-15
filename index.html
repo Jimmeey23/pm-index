@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ad Lead Attribution</title>
+<meta name="claude:search" content="A live performance dashboard for Meta and Google lead ads. It traces each sign-up to the ad and creative that brought it, then shows trials, paying members, revenue, cost per conversion and return on spend per ad and creative, with creative thumbnails, a viewer, and advanced filters. Similar to an ads manager report or marketing attribution dashboard.">
+</head>
+<body>
+<div class="topbar" id="topbar">
+  <div class="tb-in">
+    <div class="brand"><span class="mono" aria-hidden="true">57</span><div class="brand-t"><b>Ad Lead Attribution</b><span>Physique 57 · Performance marketing</span></div></div>
+    <div class="tb-acts">
+      <span id="status" class="status">Snapshot · 14 Dec 2026, 12:53 IST</span>
+      <button id="refresh" class="ib" hidden title="Refresh live data">Refresh</button>
+      <button id="cmdk" class="ib kbd-b" title="Search and commands (Ctrl K)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="hide-s">Search</span><kbd>⌘K</kbd></button>
+      <button id="density" class="ib icon" title="Switch table density" aria-label="Switch table density"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="theme" class="ib icon" title="Switch light or dark" aria-label="Switch light or dark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" fill="currentColor"/></svg></button>
+      <button id="genreport" class="pb">Generate report</button>
+    </div>
+  </div>
+  <nav class="snav" id="snav" aria-label="Sections"><div class="snav-in">
+    <a href="#s-overview">Overview</a><a href="#s-momence">Momence</a><a href="#s-insights">Insights</a><a href="#s-ads">Ads</a><a href="#s-creatives">Creatives</a><a href="#s-campaigns">Campaigns</a><a href="#s-sales">Sales</a><a href="#s-google">Google</a><a href="#s-leads">Leads</a><span class="snav-ink" id="snav-ink"></span>
+  </div></nav>
+</div>
+<header class="hero">
+  <div class="hero-in">
+    <h1>Which ads bring paying members</h1>
+    <p>Every unique sign-up traced to the Meta ad or Google click that brought it, checked against Momence, then followed to trials, purchases and revenue. Tap any number for its breakdown.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="filters" id="x-filters" aria-label="Filters"></section>
+
+  <div class="chap" id="s-overview"><span>Overview</span></div>
+  <section id="x-kpis"><div class="kpis"><div class="kpi"><div class="kpi-l">Unique leads</div><div class="kpi-v">1,281</div><div class="kpi-s">Loading outcomes…</div></div></div></section>
+
+  <div class="grid2">
+    <section class="card"><h2>Unique leads per day</h2><p class="sub">Counted on the day of each person's first sign-up. Green dots mark days whose leads later bought a pack or membership.</p>
+      <div class="legend"><span><i class="sM"></i>Meta</span><span><i class="sG"></i>Google</span><span><i class="sO"></i>Other</span><span><i class="scv"></i>Later converted</span></div>
+      <div id="x-trend"></div></section>
+    <section class="card"><h2>Lead to member, by platform</h2><p class="sub">Trial rate is out of leads whose Momence visits are loaded</p><div id="x-funnel"></div></section>
+  </div>
+
+    <div class="chap" id="s-momence"><span>Momence</span></div>
+    <section class="card"><h2>Leads against Momence</h2><p class="sub">Every unique lead here, looked up in Momence by phone number and email. Momence's website sources are 8082 for Mumbai and 11615 for Bengaluru. Tap a row to see the leads behind it.</p><div id="x-recon"></div></section>
+    <section class="card"><h2>Leads by Momence stage</h2><p class="sub">Where each counted lead stands in Momence right now, from the stage on its Momence lead. Grouped by stage group; tap a stage or any number to see its leads, or regroup and sort with the table tools.</p><div id="x-stages"></div></section>
+<div class="chap" id="s-insights"><span>Studios and insights</span></div>
+  <div class="grid2">
+    <section class="card"><h2>What stands out</h2><p class="sub">Read from the numbers in the current view</p><div id="x-insights"></div></section>
+    <section class="card"><h2>By studio</h2><p class="sub">Leads split by platform, with trials and conversions</p><div id="x-studios"></div></section>
+  </div>
+
+  <div class="chap" id="s-ads"><span>Ads and creatives</span></div>
+  <section class="card"><h2>Every ad, every platform</h2><p class="sub">Tap a creative to enlarge it or play the video. Leads, trials, paying members and revenue per ad. Tap a column to sort, or any number for its breakdown. CPL is cost per lead, CAC is cost per converted member, ROAS is revenue over spend.</p>
+    <div class="tools"><input id="adq" type="search" placeholder="Search ads, campaigns or ad sets" aria-label="Search ads"><div class="tabs"><button data-min="1" aria-pressed="true">Ads with leads</button><button data-min="5">5+ leads</button><button data-min="0">Include ads with no leads</button></div></div>
+    <div id="x-ads"></div></section>
+
+  <section class="card" id="s-creatives"><h2>Creatives across ad sets and studios</h2><p class="sub">The same creative (Meta ad name, or Google ad label) rolled up wherever it ran</p><div id="x-cre"></div></section>
+
+  <section class="card" id="s-campaigns"><h2>Campaigns, ad sets and ads</h2><p class="sub">Grouped by campaign, then ad set. Tap a group to open it, or change the grouping</p><div id="x-camps"></div></section>
+
+  <div class="chap" id="s-sales"><span>Sales and platforms</span></div>
+  <section class="card"><h2>What converted leads bought</h2><p class="sub">And how every other sale was treated</p><div id="x-buys"></div></section>
+
+  <div class="chap" id="s-google"><span>Google and method</span></div>
+  <div class="grid2">
+    <section class="card" id="s-method-g"><h2>Google Ads: real leads vs Google's own count</h2><p class="sub">Lifetime spend per ad group, against sign-ups matched by click id</p><div id="x-google"></div></section>
+    <section class="card"><h2>How this is counted</h2><p class="sub">Rules, sources and gaps</p><div id="x-quality"></div></section>
+  </div>
+
+  <div class="chap" id="s-leads"><span>Leads</span></div>
+  <section class="card"><h2>Latest leads</h2><p class="sub">Every lead in the current view, with what happened next. Group by studio, platform or campaign. Names appear when the page reads Supabase live.</p><div id="x-feed"></div></section>
+
+  <p class="foot">Sources: Supabase signup_submissions, momence_sales and momence_bookings (project Physique 57 Chat Bot, filled from Momence every 3 hours), Meta ad account Physique 57 Mumbai, Google Ads 695-281-7982. A lead is one phone number (or email); its first submission decides the ad. Exact = matched by Meta ad id or Google click id; UTM = matched by campaign, ad set and ad names only.</p>
+</main>
+<div id="lb" class="lb" hidden></div>
+<div id="rp" class="dd rp" hidden></div>
+<div id="hv" class="hv" hidden aria-hidden="true"></div>
+<div id="dd" class="dd" hidden></div>
+<div id="pal" class="pal" hidden></div>
+<button id="totop" class="totop" aria-label="Back to top" hidden><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+<script type="module" src="/src/main.js"></script>
+<script src="/legacy/data_google.js"></script>
+<script src="/legacy/data_gclid.js"></script>
+<script src="/legacy/data_meta.js"></script>
+<script src="/legacy/data_spend.js"></script>
+<script src="/legacy/data_creatives.js"></script>
+<script src="/legacy/data_leads.js"></script>
+<script src="/legacy/data_frames.js"></script>
+<script src="/legacy/app.js"></script>
+<script src="/legacy/ui.js"></script>
+</body>
+</html>
