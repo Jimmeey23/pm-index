@@ -49,7 +49,7 @@ app.get("/api/leads", async (req, res) => {
     res.set("Cache-Control", "no-store").json(snap);
   } catch (e) {
     console.error("leads query failed:", e.message);
-    res.status(502).json({ code: "query-failed", error: "The database query failed" });
+    res.status(502).json({ code: "query-failed", error: "The database query failed", detail: e.code || (/Invalid URL/.test(e.message) ? "DATABASE_URL is not a valid connection string" : "see server logs") });
   }
 });
 
