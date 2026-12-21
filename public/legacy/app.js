@@ -309,7 +309,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     if (m.kind === "text") return `<div class="hv-g"><div class="hv-gtop">${GLOGO}<span>Sponsored · physique57india.com</span></div><div class="hv-gh">${m.lines.map(esc).join(" | ")}</div><p>${esc(m.body || "")}</p>${name ? `<div class="hv-n">${name}</div>` : ""}</div>`;
     const fr = m.kind === "video" && typeof FRAMES !== "undefined" && FRAMES[key.slice(1)];
     const media = fr ? `<div class="hv-v"><span class="hv-strip" style="background-image:url('frames/${fr.v}.jpg');background-size:${fr.n * 100}% 100%;aspect-ratio:${fr.w}/${fr.h};animation-timing-function:steps(${fr.n}, jump-none)"></span><i class="hv-live">Preview</i></div>` : `<img src="${m.src}" alt="">`;
-    return `<div class="hv-m${m.kind === "video" ? " vid" : ""}">${media}</div>${m.head || name ? `<div class="hv-cap">${m.head ? `<b>${esc(m.head)}</b>` : ""}${name ? `<span>${name}</span>` : ""}</div>` : ""}${m.kind === "video" ? `<div class="hv-hint">${fr ? "Moving preview from the video's frames. Click to open it on Facebook." : "Click to open and play the video on Facebook."}</div>` : ""}`;
+    return `<div class="hv-m${m.kind === "video" ? " vid" : ""}">${media}</div>${m.head || name ? `<div class="hv-cap">${m.head ? `<b>${esc(m.head)}</b>` : ""}${name ? `<span>${name}</span>` : ""}</div>` : ""}${m.kind === "video" ? `<div class="hv-hint">${fr ? "Moving preview from the video's frames. Click to play it." : "Click to play the video."}</div>` : ""}`;
   }
   function thumb(key, small) {
     const m = mediaOf(key), cls = "thumb" + (small ? " sm" : "");
@@ -324,7 +324,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const stat = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
     const media = m.kind === "text"
       ? `<div class="lb-g"><div class="lb-gurl">Sponsored · physique57india.com</div><div class="lb-gh">${m.lines.map(esc).join(" | ")}</div><p>${esc(m.body || "")}</p></div>`
-      : `<div class="lb-m">${m.kind === "video" && typeof FRAMES !== "undefined" && FRAMES[key.slice(1)] ? (() => { const fr = FRAMES[key.slice(1)]; return `<span class="hv-strip lbstrip" style="background-image:url('frames/${fr.v}.jpg');background-size:${fr.n * 100}% 100%;aspect-ratio:${fr.w}/${fr.h};animation-timing-function:steps(${fr.n}, jump-none)"></span>`; })() : `<img src="${m.src}" alt="${esc(r ? r.name : "Creative")}">`}${m.kind === "video" && m.link ? `<a class="lb-play" href="${esc(m.link)}" target="_blank" rel="noopener noreferrer" aria-label="Play the video on Facebook"><i class="play big" aria-hidden="true"></i></a>` : ""}</div>`;
+      : `<div class="lb-m">${m.kind === "video" && typeof FRAMES !== "undefined" && FRAMES[key.slice(1)] ? (() => { const fr = FRAMES[key.slice(1)]; return `<span class="hv-strip lbstrip" style="background-image:url('frames/${fr.v}.jpg');background-size:${fr.n * 100}% 100%;aspect-ratio:${fr.w}/${fr.h};animation-timing-function:steps(${fr.n}, jump-none)"></span>`; })() : `<img src="${m.src}" alt="${esc(r ? r.name : "Creative")}">`}${m.kind === "video" ? `<video class="lb-vid" src="/api/video/${esc(key.slice(1))}" poster="${esc(m.src)}" controls autoplay playsinline preload="auto" data-fb="${esc(m.link || "")}"></video><div class="lb-vmsg" hidden>Couldn't play the video here.${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">Open it on Facebook</a>` : ""}</div>` : ""}</div>`;
     return `<div class="lb-card" role="dialog" aria-modal="true" aria-label="Creative preview">
       <button class="lb-x" data-lb="close" aria-label="Close">×</button>
       ${media}
@@ -333,7 +333,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
         ${r && r.camp ? `<div class="muted sm">${esc(r.camp)}${r.set ? " › " + esc(r.set) : ""}</div>` : ""}
         ${m.head ? `<p class="lb-h">${esc(m.head)}</p>` : ""}${m.kind !== "text" && m.body ? `<p class="lb-b">${esc(m.body)}</p>` : ""}
         ${s ? `<div class="lb-s">${stat("Leads", fmt(s.leads))}${stat("Trials", fmt(s.trials))}${stat("Converted", fmt(s.conv))}${stat("Revenue", s.rev ? inr(s.rev) : "–")}${stat("Spend", all && r.spend != null ? inr(r.spend) : "–")}${stat("CAC", r.cac != null ? inr(r.cac) : "–")}</div>` : ""}
-        <div class="lb-nav">${m.link ? `<a href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${m.kind === "video" ? "Play the video on Facebook" : "Open the ad on Facebook"}</a>` : "<span></span>"}<span class="muted sm">${total > 1 ? `${pos + 1} of ${total}` : ""}</span><span><button data-lb="prev" aria-label="Previous creative">‹</button><button data-lb="next" aria-label="Next creative">›</button></span></div>
+        <div class="lb-nav">${m.link ? `<a href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${m.kind === "video" ? "Open on Facebook" : "Open the ad on Facebook"}</a>` : "<span></span>"}<span class="muted sm">${total > 1 ? `${pos + 1} of ${total}` : ""}</span><span><button data-lb="prev" aria-label="Previous creative">‹</button><button data-lb="next" aria-label="Next creative">›</button></span></div>
       </div></div>`;
   }
 
@@ -1679,8 +1679,8 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
     const toggle = (arr, v) => (arr.includes(v) ? arr.filter((x) => x !== v) : arr.concat([v]));
     const lb = document.getElementById("lb");
     let lbList = [], lbPos = 0, lbBack = null;
-    function showLb() { if (!lb || !lbList.length) return; lb.innerHTML = viewerHTML(lbList[lbPos], lbPos, lbList.length); lb.hidden = false; document.body.classList.add("lb-open"); const x = lb.querySelector(".lb-x"); if (x) x.focus(); }
-    function closeLb() { if (!lb) return; lb.hidden = true; lb.innerHTML = ""; document.body.classList.remove("lb-open"); if (lbBack && lbBack.focus) lbBack.focus(); }
+    function showLb() { if (!lb || !lbList.length) return; lb.innerHTML = viewerHTML(lbList[lbPos], lbPos, lbList.length); const vd = lb.querySelector(".lb-vid"); if (vd) { vd.addEventListener("error", () => { vd.remove(); const msg = lb.querySelector(".lb-vmsg"); if (msg) msg.hidden = false; }, { once: true }); vd.addEventListener("playing", () => lb.classList.add("lb-playing"), { once: true }); } lb.hidden = false; document.body.classList.add("lb-open"); const x = lb.querySelector(".lb-x"); if (x) x.focus(); }
+    function closeLb() { if (!lb) return; lb.hidden = true; lb.classList.remove("lb-playing"); lb.innerHTML = ""; document.body.classList.remove("lb-open"); if (lbBack && lbBack.focus) lbBack.focus(); }
     // Report builder
     const rp = document.getElementById("rp"); const ro = { period: "lw", from: "", to: "", loc: "all", plats: ["M", "G", "O"], sec: { sum: true, recon: true, plat: true, studio: true, stage: true, camp: true, set: true, ad: true, cre: true, leads: false } };
     let dlOk = true; const showRp = () => { if (!rp) return; rp.innerHTML = reportFormHTML(state, ro); rp.hidden = false; document.body.classList.add("dd-open"); if (!dlOk) rp.querySelectorAll(".needs-dl").forEach((b) => { b.hidden = true; }); };

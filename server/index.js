@@ -81,6 +81,45 @@ app.get("/api/sheets/:name", async (req, res) => {
   }
 });
 
+// Meta video ads play inside the dashboard: look up the ad's video, get a playable MP4 link with the
+// Page's token (the ads token alone can't read video files), and redirect the <video> tag to it.
+// Links from Meta's CDN expire, so they are cached for 30 minutes only. The token never leaves the server.
+const GRAPH = "https://graph.facebook.com/v21.0/";
+const graph = async (p, token) => {
+  const r = await fetch(GRAPH + p + (p.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(token));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error((j.error && j.error.message) || "Graph " + r.status);
+  return j;
+};
+const pageTokens = new Map();
+async function videoSource(adId) {
+  const T = process.env.META_ACCESS_TOKEN;
+  if (!T) throw Object.assign(new Error("META_ACCESS_TOKEN is not set"), { status: 503 });
+  const a = await graph(adId + "?fields=creative{video_id,object_story_spec,asset_feed_spec{videos}}", T), c = a.creative || {};
+  const vid = c.video_id || (c.object_story_spec && c.object_story_spec.video_data && c.object_story_spec.video_data.video_id) || (c.asset_feed_spec && c.asset_feed_spec.videos && c.asset_feed_spec.videos[0] && c.asset_feed_spec.videos[0].video_id);
+  if (!vid) throw Object.assign(new Error("this ad has no video"), { status: 404 });
+  const v = await graph(vid + "?fields=from", T), page = v.from && v.from.id;
+  if (!page) throw new Error("the video has no Page");
+  if (!pageTokens.has(page)) pageTokens.set(page, graph(page + "?fields=access_token", T).then((p) => p.access_token).catch((e) => { pageTokens.delete(page); throw e; }));
+  const s = await graph(vid + "?fields=source", await pageTokens.get(page));
+  if (!s.source) throw new Error("Meta returned no playable file");
+  return s.source;
+}
+const videoCache = new Map();
+app.get("/api/video/:adId", async (req, res) => {
+  const id = req.params.adId;
+  if (!/^\d{10,25}$/.test(id)) return res.status(400).send("Bad ad id");
+  const hit = videoCache.get(id);
+  try {
+    let src = hit && Date.now() - hit.at < 30 * 60000 ? hit.src : null;
+    if (!src) { src = await videoSource(id); videoCache.set(id, { at: Date.now(), src }); }
+    res.set("Cache-Control", "private, max-age=600").redirect(302, src);
+  } catch (e) {
+    console.warn("video " + id + ":", e.message);
+    res.status(e.status || 502).send("Could not load the video: " + e.message);
+  }
+});
+
 if (process.env.VERCEL) {
   // On Vercel, api/index.js serves this app as a function; static files come from dist
 } else if (isProd) {
