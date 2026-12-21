@@ -68,6 +68,9 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     (gByUtm[k] = gByUtm[k] || []).push(a[0]);
   }
 
+  // "Active only": Meta ads whose status is Active in the catalogue, Google ads in a Live campaign
+  const isActiveAd = (key) => { if (!key) return false; const id = key.slice(1); if (key[0] === "M") return !!(mAd[id] && mAd[id].status === "A"); if (key[0] === "G") return !!(gAd[id] && G_CAMPS[gAd[id].camp][1] === "Live"); return false; };
+  const isLiveGCamp = (cid) => !!(G_CAMPS[cid] && G_CAMPS[cid][1] === "Live");
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => (n == null || isNaN(n) ? "–" : Math.round(n).toLocaleString("en-IN"));
   const inr = (n) => (n == null || isNaN(n) ? "–" : "₹" + Math.round(n).toLocaleString("en-IN"));
@@ -94,7 +97,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     if (k.startsWith("not interested") || k.includes("dropped") || k.includes("virtual")) return "Not interested or lost";
     return "Contacted";
   }
-  let P_ALL = [], P_REF = new Date();
+  let P_ALL = [], P_REF = new Date(), P_ACTIVE = false;
   function parse(snap) {
     const year = 2026, rows = snap.r ? snap.r.split(" ") : [], out = [];
     rows.forEach((r, i) => {
@@ -156,13 +159,13 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   // What a "lead" is, page-wide: mom = Momence website leads, plat = Meta and Google sign-ups, all = every unique sign-up (backend)
   const BASIS = { mom: ["Momence", "Momence website leads"], plat: ["Platform", "Meta and Google sign-ups"], all: ["Backend", "All unique sign-ups"] };
   let P_BASIS = "mom";
-  const EMPTY_F = () => ({ period: "all", from: "", to: "", studios: [], plats: [], cities: [], camps: [], sets: [], formats: [], match: [], outcome: [], items: [], momence: [], stages: [], sgroups: [], base: "mom", member: "all", repeat: "all", cdMax: "", revMin: "", q: "" });
+  const EMPTY_F = () => ({ period: "all", from: "", to: "", studios: [], plats: [], cities: [], camps: [], sets: [], formats: [], match: [], outcome: [], items: [], momence: [], stages: [], sgroups: [], base: "mom", member: "all", repeat: "all", cdMax: "", revMin: "", q: "", active: false });
   const OUTCOMES = { trial: "Attended a trial", notrial: "No trial yet", unknown: "Visit data not loaded", conv: "Bought a pack or membership", notconv: "Not converted yet" };
   const MATCHES = { exact: "Exact ad (id or click id)", utm: "UTM names only", none: "No ad match" };
   const formatOf = (l) => l.ctype || (l.plat === "Google" ? "Search ad" : l.plat === "Other" ? "No ad" : "Unknown format");
   const matchOf = (l) => (l.match === "exact" ? "exact" : l.match === "utm" || l.match === "id" ? "utm" : "none");
   const cityOf = (l) => (STUDIOS[l.studio] || ["", ""])[1] || "Unknown";
-  const fCount = (f) => ["studios", "plats", "cities", "camps", "sets", "formats", "match", "outcome", "items", "momence", "stages", "sgroups"].reduce((n, k) => n + (f[k].length ? 1 : 0), 0) + (f.base !== "mom") + (f.member !== "all") + (f.repeat !== "all") + (f.cdMax !== "") + (f.revMin !== "") + (f.q ? 1 : 0) + (f.period !== "all");
+  const fCount = (f) => ["studios", "plats", "cities", "camps", "sets", "formats", "match", "outcome", "items", "momence", "stages", "sgroups"].reduce((n, k) => n + (f[k].length ? 1 : 0), 0) + (f.base !== "mom") + (f.member !== "all") + (f.repeat !== "all") + (f.cdMax !== "") + (f.revMin !== "") + (f.q ? 1 : 0) + (f.period !== "all") + (f.active ? 1 : 0);
   const leadLevel = (f) => (f.momence && f.momence.length) || (f.stages && f.stages.length) || (f.sgroups && f.sgroups.length) || f.camps.length || f.sets.length || f.formats.length || f.match.length || f.outcome.length || f.items.length || f.member !== "all" || f.repeat !== "all" || f.cdMax !== "" || f.revMin !== "" || f.q;
 
   function periodRange(period, ref, f) {
@@ -185,6 +188,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   }
   // Everything except the date window, so the previous-period comparison uses the same filters
   function matchNonDate(l, f) {
+    if (f.active && !isActiveAd(l.adKey)) return false;
     if (f.studios.length && !f.studios.includes(l.studio)) return false;
     if (f.plats.length && !f.plats.includes(l.ch)) return false;
     if (f.cities.length && !f.cities.includes(cityOf(l))) return false;
@@ -211,7 +215,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   // A lead counts as converted in a window only if its first qualified purchase came by the window's last day.
   function cutoff(l, b) { if (!l.conv || l.cd == null || +l.date + l.cd * 864e5 <= +b) return l; return Object.assign({}, l, { conv: false, cv: 0, rev: 0, cd: null, item: "", laterConv: true }); }
   function filterLeads(leads, f, ref) {
-    P_REF = ref;
+    P_REF = ref; P_ACTIVE = !!f.active;
     const [a, b] = periodRange(f.period, ref, f), today = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate()), cut = +b < today;
     const out = []; for (const l0 of leads) { if (l0.date < a || l0.date > b) continue; const l = cut ? cutoff(l0, b) : l0; if (matchNonDate(l, f)) out.push(l); }
     return out;
@@ -219,6 +223,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   function googleSpend(f, ref) {
     const [a, b] = periodRange(f.period, ref, f); let s = 0;
     for (const [cid, days] of Object.entries(G_DAILY)) {
+      if (f.active && !isLiveGCamp(cid)) continue;
       if (f.camps.length && !f.camps.includes("G" + cid)) continue;
       for (const [dk, v] of Object.entries(days)) { const d = new Date(Date.UTC(2026, +dk.slice(0, 2) - 1, +dk.slice(2))); if (d >= a && d <= b) s += v; }
     }
@@ -464,12 +469,12 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       const SRX = { B: "bandra", K: "kemps", C: "copper", P: "plash", H: "kenkere" };
       const studioOk = (txt) => (!f.studios.length || f.studios.some((x) => SRX[x] && new RegExp(SRX[x], "i").test(txt))) && (!f.cities.length || f.cities.some((c) => new RegExp(c === "Mumbai" ? "mum|bandra|kemps" : "blr|beng|copper|plash|kenkere", "i").test(txt)));
       if (!f.plats.length || f.plats.includes("M")) for (const [id, s] of Object.entries(M_SPEND)) {
-        if (s[0] <= 0 || m.has("M" + id) || !mAd[id] || !spentHere("M" + id)) continue; const ad = mAd[id], set = mSet[ad.set] || {}, camp = mCamp[set.camp] || "";
+        if (s[0] <= 0 || m.has("M" + id) || !mAd[id] || (f.active && !isActiveAd("M" + id)) || !spentHere("M" + id)) continue; const ad = mAd[id], set = mSet[ad.set] || {}, camp = mCamp[set.camp] || "";
         if (!studioOk(camp + " " + (set.name || ""))) continue;
         m.set("M" + id, { key: "M" + id, plat: "Meta", name: ad.name, camp, set: set.name || "", ctype: CTYPE[ad.type] || "", match: "exact", ls: [] });
       }
       if (!f.plats.length || f.plats.includes("G")) for (const [id, a] of Object.entries(gAd)) {
-        if (a.cost <= 0 || m.has("G" + id) || !spentHere("G" + id)) continue; const camp = G_CAMPS[a.camp][0];
+        if (a.cost <= 0 || m.has("G" + id) || (f.active && !isActiveAd("G" + id)) || !spentHere("G" + id)) continue; const camp = G_CAMPS[a.camp][0];
         if (!studioOk(camp)) continue;
         m.set("G" + id, { key: "G" + id, plat: "Google", name: a.label + " · " + id, camp, set: a.agName, ctype: "Search ad", match: "exact", ls: [] });
       }
@@ -550,7 +555,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   function googleTable(all) {
     const byAg = {};
     for (const l of all) if (l.plat === "Google" && l.setKey && G_AGS[l.setKey.slice(1)]) (byAg[l.setKey.slice(1)] = byAg[l.setKey.slice(1)] || []).push(l);
-    const rows = Object.entries(G_AGS).map(([id, [nm, cid]]) => {
+    const rows = Object.entries(G_AGS).filter(([, [, cid]]) => !P_ACTIVE || isLiveGCamp(cid)).map(([id, [nm, cid]]) => {
       const ads = G_ADS.filter((a) => a[1] === id), cost = ads.reduce((s, a) => s + a[4], 0), clicks = ads.reduce((s, a) => s + a[5], 0), conv = ads.reduce((s, a) => s + a[7], 0), ls = byAg[id] || [], s = stats(ls);
       return { id, cid, camp: G_CAMPS[cid][0], status: G_CAMPS[cid][1], nm, cost, clicks, conv, s };
     }).filter((r) => r.cost > 0 || r.s.leads > 0).sort((a, b) => (a.status === b.status ? b.s.leads - a.s.leads : a.status === "Live" ? -1 : 1));
@@ -959,7 +964,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     if (id === "google") {
       const gIn = f.studios.length || f.cities.length ? new Set(adRows(leads, f).map((r) => r.key)) : null, gKeep = gIn ? new Set(G_ADS.filter((x) => gIn.has("G" + x[0])).map((x) => x[1])) : null;
       const byAg = {}; for (const l of leads) if (l.plat === "Google" && l.setKey && G_AGS[l.setKey.slice(1)]) (byAg[l.setKey.slice(1)] = byAg[l.setKey.slice(1)] || []).push(l);
-      const list = Object.entries(G_AGS).map(([agid, [nm, cid]]) => { const ads = G_ADS.filter((a) => a[1] === agid && (!gIn || gIn.has("G" + a[0]))), sh = at ? 1 : gCampShare(cid, pa, pb) || 0, cost = ads.reduce((x, a) => x + a[4], 0) * sh, clicks = ads.reduce((x, a) => x + a[5], 0) * sh, conv = ads.reduce((x, a) => x + a[7], 0) * sh, s = stats(byAg[agid] || []); return { agid, cid, v: [nm, G_CAMPS[cid][0], G_CAMPS[cid][1], cost, clicks, s.leads, s.known, s.trials, s.known ? s.trials / s.known : null, s.conv, s.leads ? s.conv / s.leads : null, s.rev, s.leads ? cost / s.leads : null, s.conv ? cost / s.conv : null, cost ? s.rev / cost : null, conv] }; }).filter((r) => r.v[3] > 0.5 || r.v[5] > 0).filter((r) => !gKeep || gKeep.has(r.agid));
+      const list = Object.entries(G_AGS).filter(([, [, cid]]) => !f.active || isLiveGCamp(cid)).map(([agid, [nm, cid]]) => { const ads = G_ADS.filter((a) => a[1] === agid && (!gIn || gIn.has("G" + a[0]))), sh = at ? 1 : gCampShare(cid, pa, pb) || 0, cost = ads.reduce((x, a) => x + a[4], 0) * sh, clicks = ads.reduce((x, a) => x + a[5], 0) * sh, conv = ads.reduce((x, a) => x + a[7], 0) * sh, s = stats(byAg[agid] || []); return { agid, cid, v: [nm, G_CAMPS[cid][0], G_CAMPS[cid][1], cost, clicks, s.leads, s.known, s.trials, s.known ? s.trials / s.known : null, s.conv, s.leads ? s.conv / s.leads : null, s.rev, s.leads ? cost / s.leads : null, s.conv ? cost / s.conv : null, cost ? s.rev / cost : null, conv] }; }).filter((r) => r.v[3] > 0.5 || r.v[5] > 0).filter((r) => !gKeep || gKeep.has(r.agid));
       const gRest = leads.filter((l) => l.plat === "Google" && !(l.setKey && G_AGS[l.setKey.slice(1)])); if (gRest.length) { const s = stats(gRest); list.push({ agid: "", cid: "", v: ["Ad group not identified", "Google click without a known ad group", "", 0, 0, s.leads, s.known, s.trials, s.known ? s.trials / s.known : null, s.conv, s.leads ? s.conv / s.leads : null, s.rev, null, null, null, 0] }); }
       return { title: "Google Ads: real leads vs Google's count", firstLabel: "Ad group",
         cols: [{ h: "Ad group", t: "text", w: 24 }, { h: "Campaign", t: "text", w: 30 }, { h: "Status", t: "text" }, { h: "Spend", t: "inr" }, { h: "Clicks", t: "int" }, { h: "Real leads", t: "int" }, { h: "Leads with visit data", t: "int", hide: true }, { h: "Trials", t: "int" }, { h: "Trial rate", t: "pct", hide: true }, { h: "Converted", t: "int" }, { h: "Lead to conversion", t: "pct" }, { h: "Revenue", t: "inr" }, { h: "Cost per lead", t: "inr" }, { h: "Cost per conversion", t: "inr" }, { h: "ROAS", t: "ratio" }, { h: "Google's conversions", t: "dec" }],
@@ -997,6 +1002,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   }
   function filterSummary(state) {
     const f = state.f, [a, b] = periodRange(f.period, state.ref, f), parts = [`${a.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })} to ${b.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}`];
+    if (f.active) parts.push("Active ads only");
     if (f.studios.length) parts.push("Studios: " + f.studios.map((s) => STUDIOS[s][0]).join(", "));
     if (f.plats.length) parts.push("Platforms: " + f.plats.map((p) => PLAT[p]).join(", "));
     if (f.cities.length) parts.push("City: " + f.cities.join(", "));
@@ -1659,6 +1665,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
       const h = renderAll(state);
       for (const [k, v] of Object.entries(h)) { const el = document.getElementById("x-" + k); if (el) el.innerHTML = v; }
       document.querySelectorAll("[data-basis]").forEach((b) => b.setAttribute("aria-pressed", String(state.f.base === b.dataset.basis)));
+      document.querySelectorAll("[data-active]").forEach((b) => b.setAttribute("aria-pressed", String(!!state.f.active === (b.dataset.active === "1"))));
       document.querySelectorAll("[data-min]").forEach((b) => b.setAttribute("aria-pressed", String(state.minLeads === +b.dataset.min)));
       for (const [key, txt] of Object.entries(searches)) { const inp = document.querySelector(`[data-search="${key}"]`); if (inp) { inp.value = txt; applySearch(key, txt); } }
       document.querySelectorAll(".cklist").forEach((el) => { if (scroll[el.id]) el.scrollTop = scroll[el.id]; });
@@ -1761,6 +1768,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
       const c = e.target.closest("tr.c"); if (c) { const tb = c.parentElement; tb.dataset.open = tb.dataset.open === "1" ? "0" : "1"; return; }
       const th = e.target.closest("th[data-sort]"); if (th) { const t = th.dataset.t, k = th.dataset.sort, cur = state.sort[t]; state.sort[t] = [k, cur[0] === k ? -cur[1] : (k === "name" ? 1 : -1)]; draw(); return; }
       const bs = e.target.closest("[data-basis]"); if (bs) { state.f.base = bs.dataset.basis; draw(); return; }
+      const av = e.target.closest("[data-active]"); if (av) { state.f.active = av.dataset.active === "1"; draw(); return; }
       const wk = e.target.closest("[data-wk]"); if (wk) { state.ui.wk = +wk.dataset.wk; draw(); return; }
       const ml = e.target.closest("[data-min]"); if (ml) { state.minLeads = +ml.dataset.min; draw(); }
     });
