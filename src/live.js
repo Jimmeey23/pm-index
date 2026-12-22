@@ -28,8 +28,58 @@ const COLS = [
   { k: "videoViews", h: "Video views", f: n0, sum: true },
   { k: "leads", h: "Leads", f: n0, sum: true },
   { k: "leadRate", h: "LPV → lead", f: pr },
-  { k: "cpl", h: "CPL", f: inr }
+  { k: "cpl", h: "CPL (Meta)", f: inr },
+  { k: "bLeads", h: "Sign-ups", f: n0, sum: true, b: true },
+  { k: "bTrials", h: "Trials done", f: n0, sum: true, b: true },
+  { k: "trialRate", h: "Trial rate", f: pr, b: true },
+  { k: "bConv", h: "Converted", f: n0, sum: true, b: true },
+  { k: "convRate", h: "Lead → member", f: pr, b: true },
+  { k: "bRev", h: "Revenue (LTV)", f: inr, sum: true, b: true },
+  { k: "ltv", h: "LTV / member", f: inr, b: true },
+  { k: "cpt", h: "Cost / trial", f: inr, b: true },
+  { k: "cac", h: "CAC", f: inr, b: true },
+  { k: "roas", h: "ROAS", f: (v) => (v ? v.toFixed(2) + "×" : "–"), b: true }
 ];
+
+// ---- Backend outcomes: sign-ups from Supabase traced to each Meta ad, with Momence trials, purchases and revenue ----
+let SNAP = null;
+async function loadSnap() {
+  try { const r = await fetch("/api/leads", { cache: "no-store" }); if (r.ok) { SNAP = await r.json(); SNAP.__live = true; return; } } catch { /* fall back */ }
+  if (!SNAP) await new Promise((res) => { const sc = document.createElement("script"); sc.src = "/legacy/data_leads.js"; sc.onload = () => { try { SNAP = (0, eval)("SNAP"); } catch { /* none */ } res(); }; sc.onerror = res; document.head.appendChild(sc); });
+}
+function rangeStart(range) {
+  const now = new Date(), d0 = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  if (range === "today") return [d0, d0];
+  if (range === "yesterday") { const y = new Date(d0 - 864e5); return [y, y]; }
+  if (range === "last_7d") return [new Date(d0 - 7 * 864e5), new Date(d0 - 864e5)];
+  if (range === "last_30d") return [new Date(d0 - 30 * 864e5), new Date(d0 - 864e5)];
+  return [new Date(0), d0];
+}
+// Per ad: outcomes of leads whose first sign-up fell in the range (Meta's last_7d/last_30d exclude today, so these do too)
+function outcomes(rows, range) {
+  const out = new Map(); if (!SNAP || !SNAP.r) return out;
+  const byName = new Map(rows.map((r) => [r.name.toLowerCase() + "|" + r.adset.toLowerCase(), r.id])), byAdName = new Map();
+  for (const r of rows) { const k = r.name.toLowerCase(); byAdName.set(k, byAdName.has(k) ? null : r.id); }
+  const ids = new Set(rows.map((r) => r.id)), [a, b] = rangeStart(range), atMonth = new Date(SNAP.at || Date.now()).getMonth() + 1;
+  SNAP.r.split(" ").forEach((line, i) => {
+    const m = line.match(/^(\d\d)(\d\d)[A-Z]M([mu])([^.]*)/); if (!m) return;
+    const mo = +m[1], yr = mo >= 9 && atMonth < 9 ? 2025 : 2026, d = new Date(Date.UTC(yr, mo - 1, +m[2]));
+    if (d < a || d > b) return;
+    let id = null;
+    if (m[3] === "m") id = "12025" + m[4] + "0493";
+    else { const [, t, ad] = ((SNAP.u || [])[+m[4]] || "").slice(2).split("|"); if (/^\d{15,}$/.test(ad || "")) id = ad; else if (ad) id = byName.get(ad.toLowerCase() + "|" + (t || "").toLowerCase()) || byAdName.get(ad.toLowerCase()) || null; }
+    if (!id || !ids.has(id)) return;
+    const o = (SNAP.o || [])[i], s = out.get(id) || { bLeads: 0, bTrials: 0, bKnown: 0, bConv: 0, bRev: 0 };
+    s.bLeads++; if (o) { if (o[0] != null) s.bKnown++; if (o[0] != null && o[0] >= 0) s.bTrials++; if (o[1] > 0) { s.bConv++; s.bRev += o[2] || 0; } }
+    out.set(id, s);
+  });
+  return out;
+}
+function withOutcomes(rows, range) {
+  const oc = outcomes(rows, range);
+  return rows.map((r) => { const s = oc.get(r.id) || { bLeads: 0, bTrials: 0, bKnown: 0, bConv: 0, bRev: 0 }; return Object.assign({}, r, s, derive(r.spend, s)); });
+}
+function derive(spend, s) { return { trialRate: s.bKnown ? s.bTrials / s.bKnown : null, convRate: s.bLeads ? s.bConv / s.bLeads : null, ltv: s.bConv ? s.bRev / s.bConv : null, cpt: s.bTrials ? spend / s.bTrials : null, cac: s.bConv ? spend / s.bConv : null, roas: spend ? s.bRev / spend : null }; }
 
 const state = { range: "today", q: "", sort: ["spend", -1], data: null, prev: new Map(), at: 0, timer: null };
 
@@ -39,6 +89,8 @@ async function load(fresh) {
     const r = await fetch(`/api/live-ads?range=${state.range}${fresh ? "&fresh=1" : ""}`, { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "server " + r.status);
+    if (!SNAP || fresh) await loadSnap();
+    j.rows = withOutcomes(j.rows, j.range);
     state.data = j; state.at = Date.parse(j.at) || Date.now();
     st.className = "stat live"; draw();
   } catch (e) {
@@ -52,6 +104,7 @@ function totals(rows) {
   t.budget = rows.reduce((s, r) => s + (r.budget || 0), 0);
   t.frequency = t.reach ? t.impressions / t.reach : 0; t.cpm = t.impressions ? (t.spend / t.impressions) * 1000 : 0;
   t.linkCtr = t.impressions ? (t.linkClicks / t.impressions) * 100 : null; t.cpc = t.clicks ? t.spend / t.clicks : 0;
+  t.bKnown = rows.reduce((s, r) => s + (r.bKnown || 0), 0); Object.assign(t, derive(t.spend, t));
   t.lpvRate = t.linkClicks ? t.lpv / t.linkClicks : null; t.leadRate = t.lpv ? t.leads / t.lpv : null; t.cpl = t.leads ? t.spend / t.leads : null;
   return t;
 }
@@ -63,15 +116,15 @@ function draw() {
   const [sk, sd] = state.sort;
   rows.sort((a, b) => { const x = a[sk] ?? -Infinity, y = b[sk] ?? -Infinity; return (typeof x === "string" ? x.localeCompare(y) : x - y) * sd; });
   const t = totals(rows);
-  $("#kpis").innerHTML = [["Active ads", n0(rows.length)], ["Spend", inr(t.spend)], ["Impressions", n0(t.impressions)], ["Link clicks", n0(t.linkClicks)], ["Link CTR", pc(t.linkCtr)], ["LP views", n0(t.lpv)], ["Leads", n0(t.leads)], ["Cost per lead", inr(t.cpl)]]
+  $("#kpis").innerHTML = [["Active ads", n0(rows.length)], ["Spend", inr(t.spend)], ["Impressions", n0(t.impressions)], ["Link clicks", n0(t.linkClicks)], ["Link CTR", pc(t.linkCtr)], ["LP views", n0(t.lpv)], ["Meta leads", n0(t.leads)], ["Sign-ups", n0(t.bLeads)], ["Trials done", n0(t.bTrials)], ["Converted", n0(t.bConv)], ["Revenue (LTV)", inr(t.bRev)], ["CAC", inr(t.cac)], ["ROAS", t.roas ? t.roas.toFixed(2) + "×" : "–"]]
     .map(([l, v]) => `<div class="kpi"><span>${l}</span><b>${v}</b></div>`).join("");
-  const head = `<thead><tr>${COLS.map((c) => `<th class="${c.l ? "l ad" : ""}${sk === c.k ? " on" : ""}" data-k="${c.k}">${c.h}${sk === c.k ? (sd > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>`;
+  const head = `<thead><tr>${COLS.map((c) => `<th class="${c.l ? "l ad" : ""}${c.b ? " b" : ""}${sk === c.k ? " on" : ""}" data-k="${c.k}">${c.h}${sk === c.k ? (sd > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>`;
   const body = rows.map((r) => {
     const old = state.prev.get(r.id);
     return `<tr>${COLS.map((c) => {
       if (c.k === "name") return `<td class="l ad"><div class="adc"><button class="t${r.video ? " v" : ""}" data-id="${esc(r.id)}" data-v="${r.video ? 1 : 0}" data-img="${esc(r.thumb)}" style="background-image:url('${esc(r.thumb)}')" aria-label="Preview creative"></button><div><b>${esc(r.name)}</b><small>${esc(r.campaign)} › ${esc(r.adset)}</small></div></div></td>`;
       const v = r[c.k], o = old && old[c.k], fl = old && v != null && o != null && v !== o ? (v > o ? " flash-up" : " flash-dn") : "";
-      return `<td class="${fl.trim()}">${c.f(v)}</td>`;
+      return `<td class="${(fl + (c.b ? " b" : "")).trim()}">${c.f(v)}</td>`;
     }).join("")}</tr>`;
   }).join("");
   const foot = `<tfoot><tr>${COLS.map((c) => c.k === "name" ? `<td class="l ad">Total · ${rows.length} ads</td>` : `<td>${c.f(t[c.k])}</td>`).join("")}</tr></tfoot>`;
@@ -79,7 +132,7 @@ function draw() {
   $("#tbl").innerHTML = head + `<tbody>${body || `<tr><td class="l muted" colspan="${COLS.length}">No active ads match.</td></tr>`}</tbody>` + foot;
   sc.scrollTop = top; sc.scrollLeft = left;
   state.prev = new Map(d.rows.map((r) => [r.id, r]));
-  $("#note").textContent = "Meta Ads Manager figures for every ad with status Active. Leads are Meta-reported. Refreshes every minute; Meta itself can lag by up to ~15 minutes.";
+  $("#note").textContent = "Meta Ads Manager figures for every ad with status Active; Meta leads are Meta-reported. Shaded columns are from the website backend and Momence" + (SNAP && SNAP.__live ? "" : " (bundled snapshot, live leads unavailable)") + ": sign-ups traced to each ad by ad id or UTM, trials completed, members who bought, and their revenue to date (LTV). CAC is spend per converted member. Refreshes every minute; Meta itself can lag by up to ~15 minutes.";
   tick();
 }
 

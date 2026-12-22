@@ -34,3 +34,4 @@ tfoot td{position:sticky;bottom:0;background:var(--card);font-weight:700;border-
 .err-box{padding:24px;color:var(--dn)}
 .lb{position:fixed;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center;z-index:20}.lb video,.lb img{max-width:92vw;max-height:88vh;border-radius:10px;background:#000}.lb .x{position:absolute;top:14px;right:18px;font-size:28px;color:#fff;background:none;border:0;cursor:pointer}.lb .m{color:#fff;position:absolute;bottom:20px}
 [hidden]{display:none!important}
+th.b,td.b{background:color-mix(in srgb,#16a34a 6%,var(--card))}
