@@ -93,7 +93,8 @@
 <script src="/legacy/data_google.js"></script>
 <script src="/legacy/data_gclid.js"></script>
 <script src="/legacy/data_meta.js"></script>
-<script src="/legacy/data_spend.js"></script>
+<script src="/api/meta-spend.js" onerror="document.write('<script src=&quot;/legacy/data_spend.js&quot;><\/script>')"></script>
+<script>addEventListener("load", function () { setTimeout(function () { fetch("/api/meta-sync", { method: "POST" }).catch(function () {}); }, 3000); });</script>
 <script src="/legacy/data_creatives.js"></script>
 <script src="/legacy/data_leads.js"></script>
 <script src="/legacy/data_frames.js"></script>

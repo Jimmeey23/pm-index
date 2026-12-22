@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "dotenv/config";
+import { useDb, graph, graphAll, shared, syncDaily, spendTotals, lifetimeSpend, accounts, MetaBusy } from "./meta.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -34,6 +35,7 @@ const pool = process.env.DATABASE_URL
   ? new pg.Pool({ connectionString: encodeDbUrl(process.env.DATABASE_URL), max: 3, ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false }, statement_timeout: 60000 })
   : null;
 
+useDb(pool);
 const cache = new Map();
 async function cached(key, fn, fresh = false) {
   const hit = cache.get(key);
@@ -84,13 +86,6 @@ app.get("/api/sheets/:name", async (req, res) => {
 // Meta video ads play inside the dashboard: look up the ad's video, get a playable MP4 link with the
 // Page's token (the ads token alone can't read video files), and redirect the <video> tag to it.
 // Links from Meta's CDN expire, so they are cached for 30 minutes only. The token never leaves the server.
-const GRAPH = "https://graph.facebook.com/v21.0/";
-const graph = async (p, token) => {
-  const r = await fetch(GRAPH + p + (p.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(token));
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error((j.error && j.error.message) || "Graph " + r.status);
-  return j;
-};
 const pageTokens = new Map();
 async function videoSource(adId) {
   const T = process.env.META_ACCESS_TOKEN;
@@ -107,41 +102,23 @@ async function videoSource(adId) {
 }
 // ---- Live ads tracker (/live): Meta ads (active, inactive or both) with their delivery for a date range ----
 const RANGES = { today: "today", yesterday: "yesterday", last_7d: "last_7d", last_30d: "last_30d", this_month: "this_month", last_month: "last_month", maximum: "maximum" };
-const STATUSES = { active: ["ACTIVE"], inactive: ["PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "ARCHIVED", "WITH_ISSUES", "DISAPPROVED", "IN_PROCESS", "PENDING_REVIEW"] };
+const STATUSES = { active: ["ACTIVE"], inactive: ["PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "ARCHIVED", "DELETED", "WITH_ISSUES", "DISAPPROVED", "IN_PROCESS", "PENDING_REVIEW"] };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-async function graphAll(p, token, max = 5000) {
-  let out = [], url = GRAPH + p + (p.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(token);
-  while (url && out.length < max) {
-    const r = await fetch(url), j = await r.json().catch(() => ({}));
-    if (!r.ok || j.error) {
-      const msg = (j.error && j.error.message) || "Graph " + r.status, lim = +((url.match(/[?&]limit=(\d+)/) || [])[1] || 0);
-      // Too much data in one page: ask again for the same page with half as many rows
-      if (/reduce the amount of data/i.test(msg) && lim > 5) { url = url.replace(/([?&]limit=)\d+/, "$1" + (lim >> 1)); continue; }
-      throw new Error(msg);
-    }
-    out = out.concat(j.data || []); url = j.paging && j.paging.next;
-  }
-  return out;
-}
 const act = (list, type) => { const a = (list || []).find((x) => x.action_type === type); return a ? +a.value : 0; };
 const LEAD_TYPES = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"];
 // range: a preset name, or "custom" with since/until (YYYY-MM-DD). status: active | inactive | all.
-const longCache = new Map();
-async function cachedFor(key, ms, fn) {
-  const hit = longCache.get(key); if (hit && Date.now() - hit.at < ms) return hit.value;
-  const value = await fn(); longCache.set(key, { at: Date.now(), value }); return value;
-}
 async function liveAds(range, since, until, status) {
   const T = process.env.META_ACCESS_TOKEN;
   if (!T) throw Object.assign(new Error("META_ACCESS_TOKEN is not set on the server"), { status: 503 });
-  const accounts = String(process.env.META_AD_ACCOUNT_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.startsWith("act_") ? x : "act_" + x));
-  if (!accounts.length) throw Object.assign(new Error("META_AD_ACCOUNT_IDS is not set on the server"), { status: 503 });
+  if (!accounts().length) throw Object.assign(new Error("META_AD_ACCOUNT_IDS is not set on the server"), { status: 503 });
   const want = status === "all" ? STATUSES.active.concat(STATUSES.inactive) : STATUSES[status];
   const adFilter = encodeURIComponent(JSON.stringify([{ field: "effective_status", operator: "IN", value: want }]));
   const window = range === "custom" ? "time_range=" + encodeURIComponent(JSON.stringify({ since, until })) : "date_preset=" + range;
   const rows = [];
-  for (const acc of accounts) {
-    const ads = await graphAll(`${acc}/ads?fields=id,name,effective_status,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${adFilter}&limit=200`, T);
+  const stored = range === "maximum" ? null : await lifetimeSpend(); // lifetime spend from stored daily rows: no extra call
+  for (const acc of accounts()) {
+    // The list of ads changes rarely: shared by every period and refreshed every 15 minutes
+    const ads = await shared(`ads:${acc}:${status}`, 15 * 60e3, () => graphAll(`${acc}/ads?fields=id,name,effective_status,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${adFilter}&limit=200`, T));
     // Insights for just these ads, 50 ids a call: one account-wide call over a long period is too big for Meta
     const ids = ads.map((a) => a.id), chunks = []; for (let k = 0; k < ids.length; k += 50) chunks.push(ids.slice(k, k + 50));
     const byIds = (c) => encodeURIComponent(JSON.stringify([{ field: "ad.id", operator: "IN", value: c }]));
@@ -156,9 +133,9 @@ async function liveAds(range, since, until, status) {
     const [ins, life] = await Promise.all([
       pool((c) => graphAll(`${acc}/insights?level=ad&${window}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${byIds(c)}&limit=100`, T)),
       // Lifetime spend changes slowly: fetch it at most every 30 minutes per account and status
-      range === "maximum" ? null : cachedFor(`life:${acc}:${status}`, 30 * 60e3, () => pool((c) => graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${byIds(c)}&limit=100`, T)))
+      range === "maximum" || stored ? null : shared(`life:${acc}:${status}`, 60 * 60e3, () => pool((c) => graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${byIds(c)}&limit=100`, T)))
     ]);
-    const lifeBy = new Map((life || ins).map((i) => [i.ad_id, +i.spend || 0]));
+    const lifeBy = stored || new Map((life || ins).map((i) => [i.ad_id, +i.spend || 0]));
     const byAd = new Map(ins.map((i) => [i.ad_id, i]));
     for (const a of ads) {
       const active = a.effective_status === "ACTIVE";
@@ -187,15 +164,34 @@ app.get("/api/live-ads", async (req, res) => {
     if (since > until) [since, until] = [until, since];
   }
   try {
-    const one = (st) => cached(`live:${range}:${since}:${until}:${st}`, () => liveAds(range, since, until, st), q.fresh === "1");
+    // Shared by every server instance: 5 minutes when the period includes today, an hour for past periods
+    const live = range === "custom" ? until >= new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10) : !["yesterday", "last_month"].includes(range);
+    const one = (st) => shared(`live:${range}:${since}:${until}:${st}`, (live ? Number(process.env.LIVE_CACHE_SECONDS || 300) : 3600) * 1000, () => liveAds(range, since, until, st), q.fresh === "1");
     // "all" reuses the cached active and inactive lists, so switching status doesn't refetch everything
     const data = status === "all" ? await Promise.all([one("active"), one("inactive")]).then(([x, y]) => Object.assign({}, x, { status, rows: x.rows.concat(y.rows) })) : await one(status);
     res.set("Cache-Control", "no-store").json(data);
   } catch (e) {
     console.warn("live-ads:", e.message);
-    const busy = /too many calls|rate limit|request limit/i.test(e.message);
-    res.status(busy ? 429 : e.status || 502).json({ error: busy ? "Meta is limiting requests to the ad account right now. The page will try again in a minute." : e.message });
+    res.status(e.status || 502).json({ error: e.message, until: e.until });
   }
+});
+
+// Main dashboard Meta spend, straight from Meta: per-ad totals from the stored daily rows, in the same
+// shape as the old Creative Performance sheet file. Falls back to that file until the first sync is done.
+const STATIC_SPEND = path.join(root, "public/legacy/data_spend.js");
+app.get("/api/meta-spend.js", async (_req, res) => {
+  res.set("Content-Type", "application/javascript; charset=utf-8").set("Cache-Control", "public, max-age=300");
+  try {
+    const t = await spendTotals();
+    if (t && t.complete) return res.send(`// Meta ad-level spend from the Meta Marketing API (daily rows summed), up to ${t.through}.\n// [spend, impressions, clicks, link clicks, landing page views, Meta-reported leads, first day with spend, last day with spend]\nconst M_SPEND = ${JSON.stringify(t.spend)};\nconst M_SPEND_THROUGH = ${JSON.stringify(t.through)};\nconst M_SPEND_SOURCE = "Meta";\n`);
+  } catch (e) { console.warn("meta-spend:", e.message); }
+  res.send(fs.readFileSync(STATIC_SPEND, "utf8"));
+});
+// Brings the stored daily Meta spend up to date (every few hours at most; locked so only one runs).
+// The dashboard pages call it after loading; a scheduler can call it too.
+app.all("/api/meta-sync", async (req, res) => {
+  const r = await syncDaily(45e3, req.query.force === "1").catch((e) => ({ ok: false, why: e.message }));
+  res.set("Cache-Control", "no-store").json(r);
 });
 
 const videoCache = new Map();

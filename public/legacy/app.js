@@ -794,7 +794,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       <li><b>Spend for a period</b> is estimated when the view is shorter than the full span: Meta spend is spread evenly over the days each ad ran, and Google spend follows each campaign's daily cost.</li>
       <li><b>Trials</b> are the first checked-in class on or after the sign-up day, from each member's Momence visit history. Sales synced ${when(snap && snap.ss)}, visits synced ${when(snap && snap.bs)}; both refresh every 3 hours.</li>
       <li><b>${fmt(noMem)} leads have no Momence member id</b>, so they can only be matched to a sale by email. If they bought under another email, they won't show as converted.</li>
-      <li><b>Spend</b> is lifetime per ad: Meta from the Creative Performance sheet up to ${esc(M_SPEND_THROUGH)}, Google from the Google Ads account. Shorter periods use the spread described above.</li>
+      <li><b>Spend</b> is lifetime per ad: Meta ${typeof M_SPEND_SOURCE !== "undefined" ? "straight from Meta" : "from the Creative Performance sheet"} up to ${esc(M_SPEND_THROUGH)}, Google from the Google Ads account. Shorter periods use the spread described above.</li>
       <li><b>Google's live campaigns still tag links with the old campaign names</b>, so this view uses the Google click id instead (${fmt(gExact)} leads matched exactly).</li>
       <li><b>${fmt(metaNoId.length)} Meta leads have no ad id</b>; ${fmt(tmpl)} arrived with the URL template unfilled and ${fmt(noUtm)} with no tags at all.</li>
     </ul>`;
@@ -825,7 +825,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     conv: ["Converted", "Leads who bought a class pack or membership on or after signing up, leaving out retail, money credits, single classes, intro offers, zero value sales and anything bought for the trial."],
     crate: ["Lead to conversion rate", "Converted leads divided by all leads in this slice."],
     rev: ["Revenue from converts", "Value of qualifying pack and membership sales by these leads after sign-up, net of refunds."],
-    spend: ["Spend", "Lifetime spend on the ads behind these leads: Meta from the Creative Performance sheet, Google from the Google Ads account."],
+    spend: ["Spend", "Lifetime spend on the ads behind these leads: Meta from Meta Ads Manager (or the Creative Performance sheet until the first sync), Google from the Google Ads account."],
     cpl: ["Cost per lead", "Spend divided by leads."],
     cpt: ["Cost per trial", "Spend divided by trials attended."],
     cac: ["Cost per conversion", "Spend divided by converted leads."],

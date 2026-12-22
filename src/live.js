@@ -112,7 +112,7 @@ let APP = null;
 const loadGlobal = (src, names) => new Promise((res) => { const sc = document.createElement("script"); sc.src = src; sc.onload = () => { const o = {}; for (const n of names) try { o[n] = (0, eval)(n); } catch { /* missing */ } res(o); }; sc.onerror = () => res({}); document.head.appendChild(sc); });
 async function loadApp() {
   if (APP) return;
-  const [a, b] = await Promise.all([loadGlobal("/legacy/data_spend.js", ["M_SPEND", "M_SPEND_THROUGH"]), loadGlobal("/legacy/data_google.js", ["G_DAILY", "G_ADS", "G_AGS"])]);
+  const [a, b] = await Promise.all([loadGlobal("/api/meta-spend.js", ["M_SPEND", "M_SPEND_THROUGH", "M_SPEND_SOURCE"]), loadGlobal("/legacy/data_google.js", ["G_DAILY", "G_ADS", "G_AGS"])]);
   APP = Object.assign({}, a, b);
 }
 function appSpend() {
@@ -158,7 +158,7 @@ async function load(fresh) {
     if (!SNAP || fresh || Date.now() - state.at >= POLL_MS) await loadSnap();
     await loadApp();
     state.raw = j; state.at = Date.parse(j.at) || Date.now(); fillOptions();
-    st.className = "stat live"; rebuild();
+    st.className = j.stale ? "stat err" : "stat live"; if (j.stale) st.innerHTML = `<i class="dot"></i>${esc(j.note || "Showing saved numbers")}`; rebuild();
   } catch (e) {
     st.className = "stat err"; st.innerHTML = `<i class="dot"></i>${esc(e.message)}`;
     if (!state.data) $("#tbl").innerHTML = `<tbody><tr><td class="err-box l">Couldn't load live ads: ${esc(e.message)}</td></tr></tbody>`;
@@ -213,7 +213,7 @@ function draw() {
   $("#note").innerHTML = `<b>Meta lead events</b> are what Meta's pixel reports; one person can fire several. <b>Leads</b> are unique people traced from the website to this ad by its ad id, ${state.basis === "mom" ? "counted only when Momence has them as a website lead (the main dashboard's default Count: Momence)" : "every sign-up, whether or not Momence has it"}. Every number uses one period: Meta spend and delivery for the period, leads who signed up in it, and conversions by its last day, the same rules as the main dashboard, so pick the same period and Count setting there to compare. The main dashboard takes Meta spend from the Creative Performance sheet, which can lag a few days behind the live figures here. Leads that only carried campaign names (no ad id) aren't assigned to an ad here, as in the main dashboard. ${SNAP && SNAP.__live ? "Leads read live from Supabase" : "Live leads unavailable: showing the bundled snapshot"}; Momence sales and visits sync every 3 hours. Tap any green number for the people behind it.`;
   tick();
 }
-const STATUS_L = { PAUSED: "Paused", CAMPAIGN_PAUSED: "Campaign paused", ADSET_PAUSED: "Ad set paused", ARCHIVED: "Archived", WITH_ISSUES: "Has issues", DISAPPROVED: "Disapproved", IN_PROCESS: "Processing", PENDING_REVIEW: "In review" };
+const STATUS_L = { PAUSED: "Paused", CAMPAIGN_PAUSED: "Campaign paused", ADSET_PAUSED: "Ad set paused", ARCHIVED: "Archived", DELETED: "Deleted", WITH_ISSUES: "Has issues", DISAPPROVED: "Disapproved", IN_PROCESS: "Processing", PENDING_REVIEW: "In review" };
 const cityOf = (r) => (/\bBLR|BLR_|^BLR/i.test(r.campaign) ? "BLR" : /MUM/i.test(r.campaign) ? "MUM" : "");
 // Campaign and ad set pickers list what the current status, city (and campaign) leave
 function fillOptions() {
@@ -229,7 +229,7 @@ function recon(t) {
   const thr = m.through ? new Date(m.through + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
   const filtered = state.status !== "all" || state.city || state.camp || state.set || state.fmt || state.show || state.q;
   return `<div class="recon"><b>Main dashboard spend, ${esc(RLABEL())}: ${inrC(m.meta + m.google)}</b>
-    <span>= Meta ${inrC(m.meta)} <small>(Creative Performance sheet${thr ? ", up to " + thr : ""})</small> + Google ${inrC(m.google)}</span>
+    <span>= Meta ${inrC(m.meta)} <small>(${APP.M_SPEND_SOURCE === "Meta" ? "from Meta" : "Creative Performance sheet"}${thr ? ", up to " + thr : ""})</small> + Google ${inrC(m.google)}</span>
     <span>This page: Meta ${inrC(t.spend)} <small>(live from Ads Manager${filtered ? ", for the ads and filters shown" : ""}; Google isn't included)</small></span></div>`;
 }
 const kpi = ([l, v, dd, sub, tone]) => `<div class="kpi${dd ? " link" : ""}${tone ? " " + tone : ""}"${dd ? ` data-dd="${dd}" data-ad="*" tabindex="0"` : ""}><span>${l}</span><b>${v}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
@@ -331,4 +331,5 @@ $(".scroll").addEventListener("scroll", hideHv, { passive: true });
 $("#tbl").addEventListener("click", hideHv, true);
 
 setInterval(tick, 1000);
-load(true); schedule();
+load(false); schedule();
+setTimeout(() => fetch("/api/meta-sync", { method: "POST" }).catch(() => {}), 3000);
