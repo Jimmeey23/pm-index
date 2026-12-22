@@ -29,7 +29,8 @@ const COLS = [
   { k: "leads", h: "Leads", f: n0, sum: true },
   { k: "leadRate", h: "LPV → lead", f: pr },
   { k: "cpl", h: "CPL (Meta)", f: inr },
-  { k: "bLeads", h: "Sign-ups", f: n0, sum: true, b: true },
+  { k: "lifeSpend", h: "Lifetime spend", f: inr, sum: true, b: true },
+  { k: "bLeads", h: "Momence leads", f: n0, sum: true, b: true },
   { k: "bTrials", h: "Trials done", f: n0, sum: true, b: true },
   { k: "trialRate", h: "Trial rate", f: pr, b: true },
   { k: "bConv", h: "Converted", f: n0, sum: true, b: true },
@@ -64,20 +65,24 @@ function outcomes(rows, range) {
   SNAP.r.split(" ").forEach((line, i) => {
     const m = line.match(/^(\d\d)(\d\d)[A-Z]M([mu])([^.]*)/); if (!m) return;
     const mo = +m[1], yr = mo >= 9 && atMonth < 9 ? 2025 : 2026, d = new Date(Date.UTC(yr, mo - 1, +m[2]));
-    if (d < a || d > b) return;
     let id = null;
     if (m[3] === "m") id = "12025" + m[4] + "0493";
     else { const [, t, ad] = ((SNAP.u || [])[+m[4]] || "").slice(2).split("|"); if (/^\d{15,}$/.test(ad || "")) id = ad; else if (ad) id = byName.get(ad.toLowerCase() + "|" + (t || "").toLowerCase()) || byAdName.get(ad.toLowerCase()) || null; }
     if (!id || !ids.has(id)) return;
-    const o = (SNAP.o || [])[i], s = out.get(id) || { bLeads: 0, bTrials: 0, bKnown: 0, bConv: 0, bRev: 0 };
-    s.bLeads++; if (o) { if (o[0] != null) s.bKnown++; if (o[0] != null && o[0] >= 0) s.bTrials++; if (o[1] > 0) { s.bConv++; s.bRev += o[2] || 0; } }
+    const o = (SNAP.o || [])[i]; if (!o) return;
+    const ms = o[6] || ""; if (!(ms === "w" || ms === "h" || ms === "p" || o[8])) return; // Momence website leads, as the main dashboard counts by default
+    const stage = String(o[7] || ""), sold = /^Membership Sold/i.test(stage), tried = sold || /^(Trial Completed|Post Trial)/i.test(stage);
+    const s = out.get(id) || { bLeads: 0, bTrials: 0, bKnown: 0, bConv: 0, bRev: 0 };
+    s.bLeads++; if (o[0] != null || tried) s.bKnown++;
+    if ((o[0] != null && o[0] >= 0) || tried) s.bTrials++;
+    if (o[1] > 0 || sold) { s.bConv++; s.bRev += o[2] || 0; }
     out.set(id, s);
   });
   return out;
 }
 function withOutcomes(rows, range) {
   const oc = outcomes(rows, range);
-  return rows.map((r) => { const s = oc.get(r.id) || { bLeads: 0, bTrials: 0, bKnown: 0, bConv: 0, bRev: 0 }; return Object.assign({}, r, s, derive(r.spend, s)); });
+  return rows.map((r) => { const s = oc.get(r.id) || { bLeads: 0, bTrials: 0, bKnown: 0, bConv: 0, bRev: 0 }; return Object.assign({}, r, s, derive(r.lifeSpend || r.spend, s)); });
 }
 function derive(spend, s) { return { trialRate: s.bKnown ? s.bTrials / s.bKnown : null, convRate: s.bLeads ? s.bConv / s.bLeads : null, ltv: s.bConv ? s.bRev / s.bConv : null, cpt: s.bTrials ? spend / s.bTrials : null, cac: s.bConv ? spend / s.bConv : null, roas: spend ? s.bRev / spend : null }; }
 
@@ -104,7 +109,7 @@ function totals(rows) {
   t.budget = rows.reduce((s, r) => s + (r.budget || 0), 0);
   t.frequency = t.reach ? t.impressions / t.reach : 0; t.cpm = t.impressions ? (t.spend / t.impressions) * 1000 : 0;
   t.linkCtr = t.impressions ? (t.linkClicks / t.impressions) * 100 : null; t.cpc = t.clicks ? t.spend / t.clicks : 0;
-  t.bKnown = rows.reduce((s, r) => s + (r.bKnown || 0), 0); Object.assign(t, derive(t.spend, t));
+  t.bKnown = rows.reduce((s, r) => s + (r.bKnown || 0), 0); Object.assign(t, derive(t.lifeSpend || t.spend, t));
   t.lpvRate = t.linkClicks ? t.lpv / t.linkClicks : null; t.leadRate = t.lpv ? t.leads / t.lpv : null; t.cpl = t.leads ? t.spend / t.leads : null;
   return t;
 }
@@ -132,7 +137,7 @@ function draw() {
   $("#tbl").innerHTML = head + `<tbody>${body || `<tr><td class="l muted" colspan="${COLS.length}">No active ads match.</td></tr>`}</tbody>` + foot;
   sc.scrollTop = top; sc.scrollLeft = left;
   state.prev = new Map(d.rows.map((r) => [r.id, r]));
-  $("#note").textContent = "Meta Ads Manager figures for every ad with status Active; Meta leads are Meta-reported. Shaded columns are from the website backend and Momence" + (SNAP && SNAP.__live ? "" : " (bundled snapshot, live leads unavailable)") + ": sign-ups traced to each ad by ad id or UTM, trials completed, members who bought, and their revenue to date (LTV). CAC is spend per converted member. Refreshes every minute; Meta itself can lag by up to ~15 minutes.";
+  $("#note").textContent = "Meta Ads Manager figures for every ad with status Active; Meta leads are Meta-reported. Shaded columns are from the website backend and Momence" + (SNAP && SNAP.__live ? "" : " (bundled snapshot, live leads unavailable)") + ": every Momence-matched website lead each ad has brought since launch (all time, not the date switch), trials completed (a Momence visit or a Trial Completed / Membership Sold stage), members who bought, and their revenue to date (LTV). Cost per trial, CAC and ROAS use lifetime spend. Refreshes every minute; Meta itself can lag by up to ~15 minutes.";
   tick();
 }
 

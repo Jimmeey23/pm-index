@@ -127,10 +127,12 @@ async function liveAds(range) {
   const activeIns = encodeURIComponent('[{"field":"ad.effective_status","operator":"IN","value":["ACTIVE"]}]');
   const rows = [];
   for (const acc of accounts) {
-    const [ads, ins] = await Promise.all([
+    const [ads, ins, life] = await Promise.all([
       graphAll(`${acc}/ads?fields=id,name,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${active}&limit=200`, T),
-      graphAll(`${acc}/insights?level=ad&date_preset=${range}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${activeIns}&limit=500`, T)
+      graphAll(`${acc}/insights?level=ad&date_preset=${range}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${activeIns}&limit=500`, T),
+      range === "maximum" ? null : graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${activeIns}&limit=500`, T)
     ]);
+    const lifeBy = new Map((life || ins).map((i) => [i.ad_id, +i.spend || 0]));
     const byAd = new Map(ins.map((i) => [i.ad_id, i]));
     for (const a of ads) {
       const i = byAd.get(a.id) || {}, c = a.creative || {};
@@ -139,7 +141,7 @@ async function liveAds(range) {
       rows.push({
         id: a.id, name: a.name, campaign: a.campaign && a.campaign.name || "", adset: a.adset && a.adset.name || "", created: a.created_time,
         thumb: c.thumbnail_url || "", video: !!c.video_id || c.object_type === "VIDEO", budget: budget / 100,
-        spend, impressions: +i.impressions || 0, reach: +i.reach || 0, frequency: +i.frequency || 0, clicks: +i.clicks || 0, linkClicks: +i.inline_link_clicks || 0,
+        spend, lifeSpend: lifeBy.get(a.id) || 0, impressions: +i.impressions || 0, reach: +i.reach || 0, frequency: +i.frequency || 0, clicks: +i.clicks || 0, linkClicks: +i.inline_link_clicks || 0,
         ctr: +i.ctr || 0, linkCtr: +i.inline_link_click_ctr || 0, cpc: +i.cpc || 0, cpm: +i.cpm || 0, lpv, videoViews: act(i.actions, "video_view"), leads,
         cpl: leads ? spend / leads : null, lpvRate: i.inline_link_clicks ? lpv / +i.inline_link_clicks : null, leadRate: lpv ? leads / lpv : null
       });
