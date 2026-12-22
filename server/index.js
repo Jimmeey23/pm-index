@@ -113,7 +113,12 @@ async function graphAll(p, token, max = 5000) {
   let out = [], url = GRAPH + p + (p.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(token);
   while (url && out.length < max) {
     const r = await fetch(url), j = await r.json().catch(() => ({}));
-    if (!r.ok || j.error) throw new Error((j.error && j.error.message) || "Graph " + r.status);
+    if (!r.ok || j.error) {
+      const msg = (j.error && j.error.message) || "Graph " + r.status, lim = +((url.match(/[?&]limit=(\d+)/) || [])[1] || 0);
+      // Too much data in one page: ask again for the same page with half as many rows
+      if (/reduce the amount of data/i.test(msg) && lim > 5) { url = url.replace(/([?&]limit=)\d+/, "$1" + (lim >> 1)); continue; }
+      throw new Error(msg);
+    }
     out = out.concat(j.data || []); url = j.paging && j.paging.next;
   }
   return out;
@@ -132,10 +137,17 @@ async function liveAds(range, since, until, status) {
   const rows = [];
   for (const acc of accounts) {
     const ads = await graphAll(`${acc}/ads?fields=id,name,effective_status,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${adFilter}&limit=200`, T);
-    // Insights for just these ads, 50 ids a call: one account-wide call over a long period is too big for Meta
-    const ids = ads.map((a) => a.id), chunks = []; for (let k = 0; k < ids.length; k += 50) chunks.push(ids.slice(k, k + 50));
+    // Insights for just these ads, 25 ids a call: one account-wide call over a long period is too big for Meta
+    const ids = ads.map((a) => a.id), chunks = []; for (let k = 0; k < ids.length; k += 25) chunks.push(ids.slice(k, k + 25));
     const byIds = (c) => encodeURIComponent(JSON.stringify([{ field: "ad.id", operator: "IN", value: c }]));
-    const pool = async (fn) => { const out = []; for (let k = 0; k < chunks.length; k += 4) out.push(...(await Promise.all(chunks.slice(k, k + 4).map(fn))).flat()); return out; };
+    // Meta answers "Please reduce the amount of data…" when a batch is too heavy: halve it and retry, down to one ad
+    const split = (fn) => async function run(c) {
+      try { return await fn(c); } catch (e) {
+        if (!/reduce the amount of data/i.test(e.message) || c.length < 2) throw e;
+        const h = c.length >> 1; return (await run(c.slice(0, h))).concat(await run(c.slice(h)));
+      }
+    };
+    const pool = async (fn) => { const go = split(fn), out = []; for (let k = 0; k < chunks.length; k += 4) out.push(...(await Promise.all(chunks.slice(k, k + 4).map(go))).flat()); return out; };
     const [ins, life] = await Promise.all([
       pool((c) => graphAll(`${acc}/insights?level=ad&${window}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${byIds(c)}&limit=100`, T)),
       range === "maximum" ? null : pool((c) => graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${byIds(c)}&limit=100`, T))
