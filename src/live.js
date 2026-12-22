@@ -185,7 +185,7 @@ function tick() {
   const s = Math.round((Date.now() - state.at) / 1000), st = $("#stat");
   if (st.classList.contains("live")) st.innerHTML = `<i class="dot"></i>Live · updated ${s < 60 ? s + "s" : Math.floor(s / 60) + "m"} ago`;
 }
-function schedule() { clearInterval(state.timer); state.timer = setInterval(() => { if (!document.hidden && $("#lb").hidden) load(false); }, POLL_MS); }
+function schedule() { clearInterval(state.timer); state.timer = setInterval(() => { if (!document.hidden && $("#lb").hidden && !hvFor) load(false); }, POLL_MS); }
 function closeLb() { const lb = $("#lb"); lb.hidden = true; lb.innerHTML = ""; }
 
 $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; state.range = b.dataset.r; state.prev = new Map(); document.querySelectorAll("#range button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); $("#stat").className = "stat"; $("#stat").innerHTML = '<i class="dot"></i>Loading…'; load(false); schedule(); });
@@ -207,5 +207,33 @@ document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key ==
 $("#lb").addEventListener("click", (e) => { if (e.target.closest(".x") || e.target.id === "lb") closeLb(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#lb").hidden) closeLb(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - state.at > POLL_MS) load(false); });
+// ---- hover preview: enlarge the creative and play videos muted beside the thumbnail ----
+let hvT = null, hvFor = null;
+function hideHv() { clearTimeout(hvT); hvFor = null; const hv = $("#hv"); hv.hidden = true; hv.innerHTML = ""; }
+function placeHv(el) {
+  const hv = $("#hv"), r = el.getBoundingClientRect(), w = hv.offsetWidth, h = hv.offsetHeight;
+  let x = r.right + 12, y = r.top + r.height / 2 - h / 2;
+  if (x + w > innerWidth - 8) x = r.left - w - 12;
+  hv.style.left = Math.max(8, x) + "px"; hv.style.top = Math.min(Math.max(8, y), innerHeight - h - 8) + "px";
+}
+function showHv(el) {
+  const hv = $("#hv"), row = state.data && state.data.rows.find((r) => r.id === el.dataset.id);
+  hv.innerHTML = (el.dataset.v === "1"
+    ? `<video src="/api/video/${esc(el.dataset.id)}" poster="${esc(el.dataset.img)}" autoplay muted loop playsinline></video><i class="hv-tag">Loading video…</i>`
+    : `<img src="${esc(el.dataset.img)}" alt="">`) + (row ? `<div class="hv-cap"><b>${esc(row.name)}</b><span>${esc(row.adset)}</span></div>` : "");
+  hv.hidden = false;
+  const v = hv.querySelector("video"), tag = hv.querySelector(".hv-tag");
+  if (v) { v.addEventListener("playing", () => tag && tag.remove(), { once: true }); v.addEventListener("error", () => { if (tag) tag.textContent = "Preview unavailable"; }, { once: true }); v.addEventListener("loadedmetadata", () => placeHv(el)); }
+  const img = hv.querySelector("img"); if (img) img.addEventListener("load", () => placeHv(el));
+  placeHv(el);
+}
+$("#tbl").addEventListener("mouseover", (e) => {
+  const el = e.target.closest(".t"); if (!el || el === hvFor) return;
+  hideHv(); hvFor = el; hvT = setTimeout(() => { if (hvFor === el && $("#lb").hidden) showHv(el); }, 200);
+});
+$("#tbl").addEventListener("mouseout", (e) => { const el = e.target.closest(".t"); if (el && !el.contains(e.relatedTarget)) hideHv(); });
+$(".scroll").addEventListener("scroll", hideHv, { passive: true });
+$("#tbl").addEventListener("click", hideHv, true);
+
 setInterval(tick, 1000);
 load(true); schedule();
