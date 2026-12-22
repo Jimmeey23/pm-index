@@ -105,9 +105,11 @@ async function videoSource(adId) {
   if (!s.source) throw new Error("Meta returned no playable file");
   return s.source;
 }
-// ---- Live active-ads tracker (/live): every ACTIVE Meta ad with its delivery for a date range ----
-const RANGES = { today: "today", yesterday: "yesterday", last_7d: "last_7d", last_30d: "last_30d", maximum: "maximum" };
-async function graphAll(p, token, max = 2000) {
+// ---- Live ads tracker (/live): Meta ads (active, inactive or both) with their delivery for a date range ----
+const RANGES = { today: "today", yesterday: "yesterday", last_7d: "last_7d", last_30d: "last_30d", this_month: "this_month", last_month: "last_month", maximum: "maximum" };
+const STATUSES = { active: ["ACTIVE"], inactive: ["PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "ARCHIVED", "WITH_ISSUES", "DISAPPROVED", "IN_PROCESS", "PENDING_REVIEW"] };
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+async function graphAll(p, token, max = 5000) {
   let out = [], url = GRAPH + p + (p.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(token);
   while (url && out.length < max) {
     const r = await fetch(url), j = await r.json().catch(() => ({}));
@@ -118,41 +120,58 @@ async function graphAll(p, token, max = 2000) {
 }
 const act = (list, type) => { const a = (list || []).find((x) => x.action_type === type); return a ? +a.value : 0; };
 const LEAD_TYPES = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"];
-async function liveAds(range) {
+// range: a preset name, or "custom" with since/until (YYYY-MM-DD). status: active | inactive | all.
+async function liveAds(range, since, until, status) {
   const T = process.env.META_ACCESS_TOKEN;
   if (!T) throw Object.assign(new Error("META_ACCESS_TOKEN is not set on the server"), { status: 503 });
   const accounts = String(process.env.META_AD_ACCOUNT_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.startsWith("act_") ? x : "act_" + x));
   if (!accounts.length) throw Object.assign(new Error("META_AD_ACCOUNT_IDS is not set on the server"), { status: 503 });
-  const active = encodeURIComponent('[{"field":"effective_status","operator":"IN","value":["ACTIVE"]}]');
-  const activeIns = encodeURIComponent('[{"field":"ad.effective_status","operator":"IN","value":["ACTIVE"]}]');
+  const want = status === "all" ? STATUSES.active.concat(STATUSES.inactive) : STATUSES[status];
+  const adFilter = encodeURIComponent(JSON.stringify([{ field: "effective_status", operator: "IN", value: want }]));
+  const window = range === "custom" ? "time_range=" + encodeURIComponent(JSON.stringify({ since, until })) : "date_preset=" + range;
   const rows = [];
   for (const acc of accounts) {
-    const [ads, ins, life] = await Promise.all([
-      graphAll(`${acc}/ads?fields=id,name,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${active}&limit=200`, T),
-      graphAll(`${acc}/insights?level=ad&date_preset=${range}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${activeIns}&limit=500`, T),
-      range === "maximum" ? null : graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${activeIns}&limit=500`, T)
+    const ads = await graphAll(`${acc}/ads?fields=id,name,effective_status,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${adFilter}&limit=200`, T);
+    // Insights for just these ads, 50 ids a call: one account-wide call over a long period is too big for Meta
+    const ids = ads.map((a) => a.id), chunks = []; for (let k = 0; k < ids.length; k += 50) chunks.push(ids.slice(k, k + 50));
+    const byIds = (c) => encodeURIComponent(JSON.stringify([{ field: "ad.id", operator: "IN", value: c }]));
+    const pool = async (fn) => { const out = []; for (let k = 0; k < chunks.length; k += 4) out.push(...(await Promise.all(chunks.slice(k, k + 4).map(fn))).flat()); return out; };
+    const [ins, life] = await Promise.all([
+      pool((c) => graphAll(`${acc}/insights?level=ad&${window}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${byIds(c)}&limit=100`, T)),
+      range === "maximum" ? null : pool((c) => graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${byIds(c)}&limit=100`, T))
     ]);
     const lifeBy = new Map((life || ins).map((i) => [i.ad_id, +i.spend || 0]));
     const byAd = new Map(ins.map((i) => [i.ad_id, i]));
     for (const a of ads) {
+      const active = a.effective_status === "ACTIVE";
+      // Inactive ads only matter if they ever spent; skip drafts and never-delivered ads
+      if (!active && !lifeBy.get(a.id)) continue;
       const i = byAd.get(a.id) || {}, c = a.creative || {};
       const spend = +i.spend || 0, leads = LEAD_TYPES.reduce((n, t) => Math.max(n, act(i.actions, t)), 0), lpv = act(i.actions, "landing_page_view");
       const budget = (a.adset && (+a.adset.daily_budget || +a.adset.lifetime_budget)) || (a.campaign && (+a.campaign.daily_budget || +a.campaign.lifetime_budget)) || 0;
       rows.push({
-        id: a.id, name: a.name, campaign: a.campaign && a.campaign.name || "", adset: a.adset && a.adset.name || "", created: a.created_time,
+        id: a.id, name: a.name, status: a.effective_status, active, campaign: a.campaign && a.campaign.name || "", adset: a.adset && a.adset.name || "", created: a.created_time,
         thumb: c.thumbnail_url || "", video: !!c.video_id || c.object_type === "VIDEO", budget: budget / 100,
         spend, lifeSpend: lifeBy.get(a.id) || 0, impressions: +i.impressions || 0, reach: +i.reach || 0, frequency: +i.frequency || 0, clicks: +i.clicks || 0, linkClicks: +i.inline_link_clicks || 0,
         ctr: +i.ctr || 0, linkCtr: +i.inline_link_click_ctr || 0, cpc: +i.cpc || 0, cpm: +i.cpm || 0, lpv, videoViews: act(i.actions, "video_view"), leads,
-        cpl: leads ? spend / leads : null, lpvRate: i.inline_link_clicks ? lpv / +i.inline_link_clicks : null, leadRate: lpv ? leads / lpv : null
+        cpl: leads ? spend / leads : null
       });
     }
   }
-  return { range, at: new Date().toISOString(), rows };
+  return { range, since, until, status, at: new Date().toISOString(), rows };
 }
 app.get("/api/live-ads", async (req, res) => {
-  const range = RANGES[req.query.range] || "today";
+  const q = req.query, status = ["active", "inactive", "all"].includes(q.status) ? q.status : "active";
+  let range = RANGES[q.range] || (q.range === "custom" ? "custom" : "today"), since = "", until = "";
+  if (range === "custom") {
+    since = String(q.since || ""); until = String(q.until || "");
+    if (!ISO.test(since) || !ISO.test(until)) return res.status(400).json({ error: "since and until must be YYYY-MM-DD" });
+    if (since > until) [since, until] = [until, since];
+  }
   try {
-    const data = await cached("live:" + range, () => liveAds(range), req.query.fresh === "1");
+    const one = (st) => cached(`live:${range}:${since}:${until}:${st}`, () => liveAds(range, since, until, st), q.fresh === "1");
+    // "all" reuses the cached active and inactive lists, so switching status doesn't refetch everything
+    const data = status === "all" ? await Promise.all([one("active"), one("inactive")]).then(([x, y]) => Object.assign({}, x, { status, rows: x.rows.concat(y.rows) })) : await one(status);
     res.set("Cache-Control", "no-store").json(data);
   } catch (e) {
     console.warn("live-ads:", e.message);

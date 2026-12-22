@@ -10,8 +10,8 @@
 <header class="top">
   <div class="bar">
     <div class="brand">
-      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset="1" stop-color="#0f3d3a"/></linearGradient></defs><rect width="40" height="40" rx="11" fill="url(#lg)"/><path d="M8 23h5l3-8 5 15 4-11 2 4h5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="9" r="3.2" fill="#4ade80" stroke="#0f3d3a" stroke-width="1.4"/></svg>
-      <div><b>Ads Pulse</b><span>Physique 57 · every Meta ad running right now</span></div>
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#1e3a8a"/></linearGradient></defs><rect width="40" height="40" rx="11" fill="url(#lg)"/><path d="M8 23h5l3-8 5 15 4-11 2 4h5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="9" r="3.2" fill="#7dd3fc" stroke="#1e3a8a" stroke-width="1.4"/></svg>
+      <div><b>Ads Pulse</b><span>Physique 57 · Meta ads, live from Ads Manager</span></div>
     </div>
     <div class="acts">
       <span id="stat" class="stat"><i class="dot"></i>Connecting…</span>
@@ -20,25 +20,37 @@
     </div>
   </div>
   <div class="tools">
-    <label class="fld"><span>Period</span>
-      <div class="seg" id="range" role="group" aria-label="Date range">
-        <button data-r="today" aria-pressed="true">Today</button><button data-r="yesterday">Yesterday</button><button data-r="last_7d">7 days</button><button data-r="last_30d">30 days</button><button data-r="maximum">Lifetime</button>
+    <label class="fld"><span>Ads</span>
+      <div class="seg" id="status" role="group" aria-label="Ad status">
+        <button data-s="active" aria-pressed="true">Active</button><button data-s="inactive" aria-pressed="false">Inactive</button><button data-s="all" aria-pressed="false">All</button>
       </div></label>
+    <label class="fld"><span>Period</span>
+      <select id="range" aria-label="Date range">
+        <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option>
+        <option value="mtd">This month</option><option value="lm">Last month</option><option value="all">Since 17 Sep (main app default)</option><option value="custom">Custom…</option>
+      </select></label>
+    <label class="fld" id="customF" hidden><span>From – to</span><div class="dates"><input type="date" id="from" min="2026-09-17"><input type="date" id="to" min="2026-09-17"></div></label>
+    <label class="fld"><span>City</span><select id="city"><option value="">All cities</option><option value="MUM">Mumbai</option><option value="BLR">Bengaluru</option></select></label>
+    <label class="fld"><span>Campaign</span><select id="camp"><option value="">All campaigns</option></select></label>
+    <label class="fld"><span>Ad set</span><select id="set"><option value="">All ad sets</option></select></label>
+    <label class="fld"><span>Format</span><select id="fmt"><option value="">All formats</option><option value="video">Video</option><option value="image">Image / carousel</option></select></label>
+    <label class="fld"><span>Show</span><select id="show"><option value="">Every ad</option><option value="spent">Spent in period</option><option value="leads">With leads</option><option value="conv">With conversions</option><option value="roas1">ROAS ≥ 1×</option></select></label>
     <label class="fld"><span>Count leads</span>
-      <div class="seg" id="basis" role="group" aria-label="Which leads to count" title="Which website leads count, as the Count switch in the main dashboard">
+      <div class="seg" id="basis" role="group" aria-label="Which leads to count" title="Same as the Count switch in the main dashboard">
         <button data-b="mom" aria-pressed="true" title="Only leads Momence has as website leads (main dashboard default)">In Momence</button><button data-b="all" aria-pressed="false" title="Every website sign-up traced to the ad">All sign-ups</button>
       </div></label>
     <label class="fld"><span>Columns</span>
       <div class="seg" id="cols" role="group" aria-label="Columns shown">
-        <button data-c="key" aria-pressed="true" title="The numbers that matter most">Key metrics</button><button data-c="all" aria-pressed="false" title="Every Meta and Momence column">All</button>
+        <button data-c="key" aria-pressed="true">Key</button><button data-c="all" aria-pressed="false">All</button>
       </div></label>
+    <button id="reset" class="lnk" hidden>Clear filters</button>
     <input id="q" type="search" placeholder="Search ad, ad set or campaign…" aria-label="Search ads">
   </div>
 </header>
 <main>
   <section id="kpis" class="kpis"></section>
   <section class="card">
-    <div class="card-h"><h2>Active ads</h2><span class="hint">Click a column to sort · hover a thumbnail to preview · tap <span class="chip">green numbers</span> to see the people behind them</span></div>
+    <div class="card-h"><h2 id="th">Active ads</h2><span class="hint">Click a column to sort · hover a thumbnail to preview · tap <span class="chip">blue numbers</span> to see the people behind them</span></div>
     <div class="scroll"><table id="tbl"></table></div>
     <details class="note"><summary>How these numbers are counted</summary><p id="note"></p></details>
   </section>
