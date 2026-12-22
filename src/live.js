@@ -10,6 +10,15 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const n0 = (v) => (v == null || !isFinite(v) ? "–" : Math.round(v).toLocaleString("en-IN"));
 const inr = (v) => (v == null || !isFinite(v) || v === 0 ? "–" : "₹" + Math.round(v).toLocaleString("en-IN"));
+const inrC = (v) => {
+  if (v == null || !isFinite(v) || v === 0) return "–";
+  const a = Math.abs(v), sg = v < 0 ? "-" : "";
+  const c = (x, u) => sg + "₹" + (+x.toFixed(x < 10 ? 2 : x < 100 ? 1 : 0)).toLocaleString("en-IN") + u;
+  if (a >= 1e7) return c(a / 1e7, " Cr");
+  if (a >= 1e5) return c(a / 1e5, " L");
+  if (a >= 1e3) return c(a / 1e3, "K");
+  return sg + "₹" + Math.round(a);
+};
 const inr2 = (v) => (v == null || !isFinite(v) || v === 0 ? "–" : "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }));
 const pc = (v) => (v == null || !isFinite(v) ? "–" : v.toFixed(2) + "%");
 const pr = (v) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(1) + "%");
@@ -40,7 +49,7 @@ const COLS = [
   { k: "trialRate", h: "Trial rate", f: pr, b: true, t: "Trials ÷ leads whose Momence visits are loaded (as in the main dashboard)" },
   { k: "bConv", h: "Converted", f: n0, sum: true, b: true, d: "conv", t: "Leads who bought a qualifying pack or membership in Momence after signing up (intro offers, credits, retail and free items don't count)" },
   { k: "convRate", h: "Lead → converted", f: pr, b: true },
-  { k: "bRev", h: "Revenue (LTV)", f: inr, sum: true, b: true, d: "conv", t: "Everything converted leads have paid on qualifying purchases since signing up, net of refunds" },
+  { k: "bRev", h: "Revenue (LTV)", f: inrC, sum: true, b: true, d: "conv", t: "Everything converted leads have paid on qualifying purchases since signing up, net of refunds" },
   { k: "ltv", h: "LTV / converted", f: inr, b: true },
   { k: "cpt", h: "Cost / trial", f: inr, b: true },
   { k: "cac", h: "CAC", f: inr, b: true, t: "Lifetime spend ÷ converted" },
@@ -127,7 +136,7 @@ function draw() {
   rows.sort((a, b) => { const x = a[sk] ?? -Infinity, y = b[sk] ?? -Infinity; return (typeof x === "string" ? x.localeCompare(y) : x - y) * sd; });
   const t = totals(rows), RL = { today: "today", yesterday: "yesterday", last_7d: "last 7 days", last_30d: "last 30 days", maximum: "lifetime" }[d.range];
   $("#kpis").innerHTML = `<div class="kgrp"><div class="kh">Meta · ${RL}</div><div class="kr">${[["Active ads", n0(rows.length)], ["Spend", inr(t.spend)], ["Impressions", n0(t.impressions)], ["Link clicks", n0(t.linkClicks)], ["Meta lead events", n0(t.leads)]].map(kpi).join("")}</div></div>
-    <div class="kgrp b"><div class="kh">Website and Momence · since 17 Sep (lifetime of these ads)</div><div class="kr">${[["Leads", n0(t.bLeads), "leads"], ["Trials", n0(t.bTrials), "trials"], ["Converted", n0(t.bConv), "conv"], ["Revenue (LTV)", inr(t.bRev), "conv"], ["CAC", inr(t.cac)], ["ROAS", roas(t.roas)]].map(kpi).join("")}</div></div>`;
+    <div class="kgrp b"><div class="kh">Website and Momence · since 17 Sep (lifetime of these ads)</div><div class="kr">${[["Leads", n0(t.bLeads), "leads"], ["Trials", n0(t.bTrials), "trials"], ["Converted", n0(t.bConv), "conv"], ["Revenue (LTV)", inrC(t.bRev), "conv"], ["CAC", inr(t.cac)], ["ROAS", roas(t.roas)]].map(kpi).join("")}</div></div>`;
   const head = `<thead><tr class="grp"><th class="l ad"></th><th colspan="${COLS.filter((c) => !c.b && !c.l).length}" class="l">Meta Ads Manager · ${RL}</th><th colspan="${COLS.filter((c) => c.b).length}" class="l b">Website leads, Momence trials and purchases · lifetime</th></tr><tr>${COLS.map((c) => `<th class="${c.l ? "l ad" : ""}${c.b ? " b" : ""}${sk === c.k ? " on" : ""}" data-k="${c.k}"${c.t ? ` title="${esc(c.t)}"` : ""}>${c.h}${c.t ? '<i class="q">?</i>' : ""}${sk === c.k ? (sd > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>`;
   const body = rows.map((r) => {
     const old = state.prev.get(r.id);
@@ -169,13 +178,13 @@ function drill(kind, adId) {
       <td class="l">${esc(l.stage || "No Momence stage")}${l.momence ? "" : `<small>Not a Momence website lead</small>`}</td>
       <td>${l.trial ? after(l.date, l.td) : l.known ? '<span class="muted">No visit</span>' : '<span class="muted">Visits not loaded</span>'}</td>
       <td>${l.conv ? after(l.date, l.cd) : "–"}${l.conv && l.first ? `<small>${esc(l.first)}</small>` : ""}</td>
-      <td>${l.conv ? `<b>${inr(l.rev)}</b><small>${l.buys} qualifying</small>` : "–"}</td>
+      <td>${l.conv ? `<b>${inrC(l.rev)}</b><small>${l.buys} qualifying</small>` : "–"}</td>
       <td class="l">${buys}</td></tr>`;
   }).join("");
   const lb = $("#lb");
   lb.innerHTML = `<div class="dd" role="dialog" aria-modal="true" aria-label="${esc(title)}"><button class="x" aria-label="Close">×</button>
     <div class="dd-h"><div class="muted sm">${ad ? esc(ad.campaign + " › " + ad.adset) : "All active ads shown"}</div><h2>${esc(title)} · ${ad ? esc(ad.name) : "every active ad"}</h2>
-    <div class="dd-s"><span><b>${n0(s.bLeads)}</b> ${kind === "leads" ? "leads" : "people"}</span><span><b>${n0(s.bTrials)}</b> trials</span><span><b>${n0(s.bConv)}</b> converted</span><span><b>${inr(s.bRev)}</b> revenue</span>${ad ? `<span><b>${inr(ad.lifeSpend)}</b> lifetime spend</span>` : ""}</div></div>
+    <div class="dd-s"><span><b>${n0(s.bLeads)}</b> ${kind === "leads" ? "leads" : "people"}</span><span><b>${n0(s.bTrials)}</b> trials</span><span><b>${n0(s.bConv)}</b> converted</span><span><b>${inrC(s.bRev)}</b> revenue</span>${ad ? `<span><b>${inr(ad.lifeSpend)}</b> lifetime spend</span>` : ""}</div></div>
     <div class="dd-b"><table class="ddt"><thead><tr><th class="l">Person</th><th class="l">Studio</th><th>Signed up</th><th class="l">Momence stage</th><th>First trial</th><th>Converted</th><th>Revenue</th><th class="l">Purchases since sign-up</th></tr></thead><tbody>${rowsHTML || `<tr><td colspan="8" class="l muted">Nobody here.</td></tr>`}</tbody></table></div></div>`;
   lb.hidden = false; lb.querySelector(".x").focus();
 }
