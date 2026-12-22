@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live active ads · Physique 57</title>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mono">57</span><div><b>Live active ads</b><span>Physique 57 · Meta, every ad running now</span></div></div>
+  <div class="acts">
+    <div class="seg" id="range" role="group" aria-label="Date range">
+      <button data-r="today" aria-pressed="true">Today</button><button data-r="yesterday">Yesterday</button><button data-r="last_7d">7 days</button><button data-r="last_30d">30 days</button><button data-r="maximum">Lifetime</button>
+    </div>
+    <input id="q" type="search" placeholder="Search ad, ad set, campaign" aria-label="Search ads">
+    <span id="stat" class="stat"><i class="dot"></i>Connecting…</span>
+    <button id="refresh" class="btn">Refresh</button>
+    <a class="btn ghost" href="/">Full dashboard</a>
+  </div>
+</header>
+<main>
+  <section id="kpis" class="kpis"></section>
+  <section class="card"><div class="scroll"><table id="tbl"></table></div><p id="note" class="note"></p></section>
+</main>
+<div id="lb" class="lb" hidden></div>
+<script type="module" src="/src/live.js"></script>
+</body>
+</html>

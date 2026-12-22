@@ -1,6 +1,7 @@
 {
   "buildCommand": "vite build",
   "outputDirectory": "dist",
+  "cleanUrls": true,
   "rewrites": [{ "source": "/api/(.*)", "destination": "/api" }],
   "functions": { "api/index.js": { "includeFiles": "server/leads.sql", "maxDuration": 60 } }
 }

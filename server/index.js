@@ -105,6 +105,59 @@ async function videoSource(adId) {
   if (!s.source) throw new Error("Meta returned no playable file");
   return s.source;
 }
+// ---- Live active-ads tracker (/live): every ACTIVE Meta ad with its delivery for a date range ----
+const RANGES = { today: "today", yesterday: "yesterday", last_7d: "last_7d", last_30d: "last_30d", maximum: "maximum" };
+async function graphAll(p, token, max = 2000) {
+  let out = [], url = GRAPH + p + (p.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(token);
+  while (url && out.length < max) {
+    const r = await fetch(url), j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error((j.error && j.error.message) || "Graph " + r.status);
+    out = out.concat(j.data || []); url = j.paging && j.paging.next;
+  }
+  return out;
+}
+const act = (list, type) => { const a = (list || []).find((x) => x.action_type === type); return a ? +a.value : 0; };
+const LEAD_TYPES = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"];
+async function liveAds(range) {
+  const T = process.env.META_ACCESS_TOKEN;
+  if (!T) throw Object.assign(new Error("META_ACCESS_TOKEN is not set on the server"), { status: 503 });
+  const accounts = String(process.env.META_AD_ACCOUNT_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.startsWith("act_") ? x : "act_" + x));
+  if (!accounts.length) throw Object.assign(new Error("META_AD_ACCOUNT_IDS is not set on the server"), { status: 503 });
+  const active = encodeURIComponent('[{"field":"effective_status","operator":"IN","value":["ACTIVE"]}]');
+  const activeIns = encodeURIComponent('[{"field":"ad.effective_status","operator":"IN","value":["ACTIVE"]}]');
+  const rows = [];
+  for (const acc of accounts) {
+    const [ads, ins] = await Promise.all([
+      graphAll(`${acc}/ads?fields=id,name,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${active}&limit=200`, T),
+      graphAll(`${acc}/insights?level=ad&date_preset=${range}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${activeIns}&limit=500`, T)
+    ]);
+    const byAd = new Map(ins.map((i) => [i.ad_id, i]));
+    for (const a of ads) {
+      const i = byAd.get(a.id) || {}, c = a.creative || {};
+      const spend = +i.spend || 0, leads = LEAD_TYPES.reduce((n, t) => Math.max(n, act(i.actions, t)), 0), lpv = act(i.actions, "landing_page_view");
+      const budget = (a.adset && (+a.adset.daily_budget || +a.adset.lifetime_budget)) || (a.campaign && (+a.campaign.daily_budget || +a.campaign.lifetime_budget)) || 0;
+      rows.push({
+        id: a.id, name: a.name, campaign: a.campaign && a.campaign.name || "", adset: a.adset && a.adset.name || "", created: a.created_time,
+        thumb: c.thumbnail_url || "", video: !!c.video_id || c.object_type === "VIDEO", budget: budget / 100,
+        spend, impressions: +i.impressions || 0, reach: +i.reach || 0, frequency: +i.frequency || 0, clicks: +i.clicks || 0, linkClicks: +i.inline_link_clicks || 0,
+        ctr: +i.ctr || 0, linkCtr: +i.inline_link_click_ctr || 0, cpc: +i.cpc || 0, cpm: +i.cpm || 0, lpv, videoViews: act(i.actions, "video_view"), leads,
+        cpl: leads ? spend / leads : null, lpvRate: i.inline_link_clicks ? lpv / +i.inline_link_clicks : null, leadRate: lpv ? leads / lpv : null
+      });
+    }
+  }
+  return { range, at: new Date().toISOString(), rows };
+}
+app.get("/api/live-ads", async (req, res) => {
+  const range = RANGES[req.query.range] || "today";
+  try {
+    const data = await cached("live:" + range, () => liveAds(range), req.query.fresh === "1");
+    res.set("Cache-Control", "no-store").json(data);
+  } catch (e) {
+    console.warn("live-ads:", e.message);
+    res.status(e.status || 502).json({ error: e.message });
+  }
+});
+
 const videoCache = new Map();
 app.get("/api/video/:adId", async (req, res) => {
   const id = req.params.adId;
