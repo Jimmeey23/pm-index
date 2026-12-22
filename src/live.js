@@ -26,37 +26,37 @@ const dec = (v) => (!v ? "–" : v.toFixed(2));
 const roas = (v) => (v ? v.toFixed(2) + "×" : "–");
 
 // d: drill-down kind (cells you can tap). b: column from the website backend and Momence, not Meta.
-const COLS = [
-  { k: "name", h: "Ad", l: true },
-  { k: "spend", h: "Spend", f: inr, sum: true, t: "Meta spend in the selected date range" },
+const ALL_COLS = [
+  { k: "name", h: "Ad", l: true, key: true },
+  { k: "spend", key: true, h: "Spend", f: inr, sum: true, t: "Meta spend in the selected date range" },
   { k: "budget", h: "Daily budget", f: inr, t: "Ad set (or campaign) budget" },
-  { k: "impressions", h: "Impr.", f: n0, sum: true },
+  { k: "impressions", key: true, h: "Impr.", f: n0, sum: true },
   { k: "reach", h: "Reach", f: n0, sum: true },
   { k: "frequency", h: "Freq.", f: dec },
   { k: "cpm", h: "CPM", f: inr2, t: "Cost per 1,000 impressions" },
   { k: "clicks", h: "Clicks", f: n0, sum: true, t: "All clicks, including likes and profile taps" },
-  { k: "linkClicks", h: "Link clicks", f: n0, sum: true },
-  { k: "linkCtr", h: "Link CTR", f: pc },
+  { k: "linkClicks", key: true, h: "Link clicks", f: n0, sum: true },
+  { k: "linkCtr", key: true, h: "Link CTR", f: pc },
   { k: "cpc", h: "CPC", f: inr2, t: "Cost per click (all clicks)" },
   { k: "lpv", h: "LP views", f: n0, sum: true, t: "Landing page views: the website loaded after a click" },
   { k: "videoViews", h: "Video views", f: n0, sum: true, t: "3-second video views" },
   { k: "leads", h: "Meta lead events", f: n0, sum: true, t: "Lead events Meta's pixel counted. Not unique people: one person can fire several, and some aren't real sign-ups" },
   { k: "cpl", h: "Cost / Meta lead event", f: inr },
-  { k: "lifeSpend", h: "Lifetime spend", f: inr, sum: true, b: true, t: "Meta spend since the ad launched. Cost per lead, cost per trial, CAC and ROAS use this, because outcomes are lifetime" },
-  { k: "bLeads", h: "Leads", f: n0, sum: true, b: true, d: "leads", t: "Unique people (one phone number or email) whose first website sign-up came from this ad, since 17 Sep. Same as Leads in the main dashboard" },
-  { k: "cplB", h: "Cost / lead", f: inr, b: true, t: "Lifetime spend ÷ Leads" },
-  { k: "bTrials", h: "Trials", f: n0, sum: true, b: true, d: "trials", t: "Leads who checked in to a class in Momence on or after their sign-up day" },
+  { k: "lifeSpend", key: true, h: "Lifetime spend", f: inr, sum: true, b: true, t: "Meta spend since the ad launched. Cost per lead, cost per trial, CAC and ROAS use this, because outcomes are lifetime" },
+  { k: "bLeads", key: true, h: "Leads", f: n0, sum: true, b: true, d: "leads", t: "Unique people (one phone number or email) whose first website sign-up came from this ad, since 17 Sep. Same as Leads in the main dashboard" },
+  { k: "cplB", key: true, h: "Cost / lead", f: inr, b: true, t: "Lifetime spend ÷ Leads" },
+  { k: "bTrials", key: true, h: "Trials", f: n0, sum: true, b: true, d: "trials", t: "Leads who checked in to a class in Momence on or after their sign-up day" },
   { k: "trialRate", h: "Trial rate", f: pr, b: true, t: "Trials ÷ leads whose Momence visits are loaded (as in the main dashboard)" },
-  { k: "bConv", h: "Converted", f: n0, sum: true, b: true, d: "conv", t: "Leads who bought a qualifying pack or membership in Momence after signing up (intro offers, credits, retail and free items don't count)" },
+  { k: "bConv", key: true, h: "Converted", f: n0, sum: true, b: true, d: "conv", t: "Leads who bought a qualifying pack or membership in Momence after signing up (intro offers, credits, retail and free items don't count)" },
   { k: "convRate", h: "Lead → converted", f: pr, b: true },
-  { k: "bRev", h: "Revenue (LTV)", f: inrC, sum: true, b: true, d: "conv", t: "Everything converted leads have paid on qualifying purchases since signing up, net of refunds" },
+  { k: "bRev", key: true, h: "Revenue (LTV)", f: inrC, sum: true, b: true, d: "conv", t: "Everything converted leads have paid on qualifying purchases since signing up, net of refunds" },
   { k: "ltv", h: "LTV / converted", f: inr, b: true },
   { k: "cpt", h: "Cost / trial", f: inr, b: true },
-  { k: "cac", h: "CAC", f: inr, b: true, t: "Lifetime spend ÷ converted" },
-  { k: "roas", h: "ROAS", f: roas, b: true, t: "Revenue ÷ lifetime spend" }
+  { k: "cac", key: true, h: "CAC", f: inr, b: true, t: "Lifetime spend ÷ converted" },
+  { k: "roas", key: true, h: "ROAS", f: (v) => (v ? `<span class="pill ${v >= 1 ? "good" : "bad"}">${roas(v)}</span>` : "–"), b: true, t: "Revenue ÷ lifetime spend" }
 ];
 
-const state = { range: "today", basis: "mom", q: "", sort: ["spend", -1], data: null, raw: null, prev: new Map(), at: 0, timer: null };
+const state = { cols: "key", range: "today", basis: "mom", q: "", sort: ["spend", -1], data: null, raw: null, prev: new Map(), at: 0, timer: null };
 
 // ---- website leads and Momence outcomes ----
 let SNAP = null, LEADS = [];
@@ -120,7 +120,7 @@ async function load(fresh) {
 function rebuild() { if (!state.raw) return; state.data = Object.assign({}, state.raw, { rows: join(state.raw.rows) }); draw(); }
 
 function totals(rows) {
-  const t = {}; for (const c of COLS) if (c.sum) t[c.k] = rows.reduce((s, r) => s + (r[c.k] || 0), 0);
+  const t = {}; for (const c of ALL_COLS) if (c.sum) t[c.k] = rows.reduce((s, r) => s + (r[c.k] || 0), 0);
   t.budget = rows.reduce((s, r) => s + (r.budget || 0), 0);
   t.frequency = t.reach ? t.impressions / t.reach : 0; t.cpm = t.impressions ? (t.spend / t.impressions) * 1000 : 0;
   t.linkCtr = t.impressions ? (t.linkClicks / t.impressions) * 100 : null; t.cpc = t.clicks ? t.spend / t.clicks : 0; t.cpl = t.leads ? t.spend / t.leads : null;
@@ -134,10 +134,15 @@ function draw() {
   let rows = d.rows.filter((r) => !q || (r.name + " " + r.adset + " " + r.campaign).toLowerCase().includes(q));
   const [sk, sd] = state.sort;
   rows.sort((a, b) => { const x = a[sk] ?? -Infinity, y = b[sk] ?? -Infinity; return (typeof x === "string" ? x.localeCompare(y) : x - y) * sd; });
+  const COLS = ALL_COLS.filter((c) => state.cols === "all" || c.key);
   const t = totals(rows), RL = { today: "today", yesterday: "yesterday", last_7d: "last 7 days", last_30d: "last 30 days", maximum: "lifetime" }[d.range];
-  $("#kpis").innerHTML = `<div class="kgrp"><div class="kh">Meta · ${RL}</div><div class="kr">${[["Active ads", n0(rows.length)], ["Spend", inr(t.spend)], ["Impressions", n0(t.impressions)], ["Link clicks", n0(t.linkClicks)], ["Meta lead events", n0(t.leads)]].map(kpi).join("")}</div></div>
-    <div class="kgrp b"><div class="kh">Website and Momence · since 17 Sep (lifetime of these ads)</div><div class="kr">${[["Leads", n0(t.bLeads), "leads"], ["Trials", n0(t.bTrials), "trials"], ["Converted", n0(t.bConv), "conv"], ["Revenue (LTV)", inrC(t.bRev), "conv"], ["CAC", inr(t.cac)], ["ROAS", roas(t.roas)]].map(kpi).join("")}</div></div>`;
-  const head = `<thead><tr class="grp"><th class="l ad"></th><th colspan="${COLS.filter((c) => !c.b && !c.l).length}" class="l">Meta Ads Manager · ${RL}</th><th colspan="${COLS.filter((c) => c.b).length}" class="l b">Website leads, Momence trials and purchases · lifetime</th></tr><tr>${COLS.map((c) => `<th class="${c.l ? "l ad" : ""}${c.b ? " b" : ""}${sk === c.k ? " on" : ""}" data-k="${c.k}"${c.t ? ` title="${esc(c.t)}"` : ""}>${c.h}${c.t ? '<i class="q">?</i>' : ""}${sk === c.k ? (sd > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>`;
+  const rate = (x, y) => (y ? Math.round((x / y) * 100) + "% of " + (y === t.bLeads ? "leads" : "trials") : "");
+  $("#kpis").innerHTML = `<div class="kgrp"><div class="kh"><i class="tag meta">Meta</i>Delivery · ${RL}</div><div class="kr">${[
+      ["Active ads", n0(rows.length), 0, "running now"], ["Spend", inrC(t.spend), 0, inr(t.spend)], ["Impressions", inrC(t.impressions).replace("₹", ""), 0, n0(t.reach) + " people reached"], ["Link clicks", n0(t.linkClicks), 0, pc(t.linkCtr) + " click-through"]].map(kpi).join("")}</div></div>
+    <div class="kgrp b"><div class="kh"><i class="tag mom">Momence</i>Results · since 17 Sep, lifetime of these ads</div><div class="kr funnel">${[
+      ["Leads", n0(t.bLeads), "leads", t.cplB ? inr(t.cplB) + " per lead" : ""], ["Trials", n0(t.bTrials), "trials", rate(t.bTrials, t.bLeads)], ["Converted", n0(t.bConv), "conv", rate(t.bConv, t.bTrials)],
+      ["Revenue", inrC(t.bRev), "conv", t.cac ? "CAC " + inr(t.cac) : ""], ["ROAS", roas(t.roas), 0, t.roas ? (t.roas >= 1 ? "paying back" : "not yet paid back") : "", t.roas ? (t.roas >= 1 ? "good" : "bad") : ""]].map(kpi).join("")}</div></div>`;
+  const head = `<thead><tr class="grp"><th class="l ad"></th><th colspan="${COLS.filter((c) => !c.b && !c.l).length}" class="l"><i class="tag meta">Meta</i>${RL}</th><th colspan="${COLS.filter((c) => c.b).length}" class="l b"><i class="tag mom">Momence</i>leads, trials, purchases · lifetime</th></tr><tr>${COLS.map((c) => `<th class="${c.l ? "l ad" : ""}${c.b ? " b" : ""}${sk === c.k ? " on" : ""}" data-k="${c.k}"${c.t ? ` title="${esc(c.t)}"` : ""}>${c.h}${c.t ? '<i class="q">?</i>' : ""}${sk === c.k ? (sd > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>`;
   const body = rows.map((r) => {
     const old = state.prev.get(r.id);
     return `<tr>${COLS.map((c) => {
@@ -153,10 +158,10 @@ function draw() {
   sc.scrollTop = top; sc.scrollLeft = left;
   state.prev = new Map(d.rows.map((r) => [r.id, r]));
   state.shown = rows;
-  $("#note").innerHTML = `<b>Meta lead events</b> are what Meta's pixel reports; one person can fire several. <b>Leads</b> are unique people traced from the website to this ad by its ad id, ${state.basis === "mom" ? "counted only when Momence has them as a website lead (the main dashboard's default Count: Momence)" : "every sign-up, whether or not Momence has it"}. Trials, converted and revenue follow those leads in Momence, so they match the main dashboard's Ads table for the same ad. Leads that only carried campaign names (no ad id) aren't assigned to an ad here, as in the main dashboard. ${SNAP && SNAP.__live ? "Leads read live from Supabase" : "Live leads unavailable: showing the bundled snapshot"}; Momence sales and visits sync every 3 hours. Tap any shaded number for the people behind it.`;
+  $("#note").innerHTML = `<b>Meta lead events</b> are what Meta's pixel reports; one person can fire several. <b>Leads</b> are unique people traced from the website to this ad by its ad id, ${state.basis === "mom" ? "counted only when Momence has them as a website lead (the main dashboard's default Count: Momence)" : "every sign-up, whether or not Momence has it"}. Trials, converted and revenue follow those leads in Momence, so they match the main dashboard's Ads table for the same ad. Leads that only carried campaign names (no ad id) aren't assigned to an ad here, as in the main dashboard. ${SNAP && SNAP.__live ? "Leads read live from Supabase" : "Live leads unavailable: showing the bundled snapshot"}; Momence sales and visits sync every 3 hours. Tap any green number for the people behind it.`;
   tick();
 }
-const kpi = ([l, v, dd]) => `<div class="kpi${dd ? " link" : ""}"${dd ? ` data-dd="${dd}" data-ad="*" tabindex="0"` : ""}><span>${l}</span><b>${v}</b></div>`;
+const kpi = ([l, v, dd, sub, tone]) => `<div class="kpi${dd ? " link" : ""}${tone ? " " + tone : ""}"${dd ? ` data-dd="${dd}" data-ad="*" tabindex="0"` : ""}><span>${l}</span><b>${v}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
 
 // ---- drill-down: the leads behind a number, with trial and every purchase ----
 const WHY = { qualifies: "Counts", "intro offer": "Intro offer, doesn't count", "money credits": "Money credits, doesn't count", retail: "Retail, doesn't count", "zero value": "Free, doesn't count", "not paid": "Not paid" };
@@ -199,6 +204,7 @@ function closeLb() { const lb = $("#lb"); lb.hidden = true; lb.innerHTML = ""; }
 
 $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; state.range = b.dataset.r; state.prev = new Map(); document.querySelectorAll("#range button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); $("#stat").className = "stat"; $("#stat").innerHTML = '<i class="dot"></i>Loading…'; load(false); schedule(); });
 $("#basis").addEventListener("click", (e) => { const b = e.target.closest("[data-b]"); if (!b) return; state.basis = b.dataset.b; state.prev = new Map(); document.querySelectorAll("#basis button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); rebuild(); });
+$("#cols").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (!b) return; state.cols = b.dataset.c; document.querySelectorAll("#cols button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); });
 $("#q").addEventListener("input", (e) => { state.q = e.target.value; draw(); });
 $("#refresh").addEventListener("click", () => { load(true); schedule(); });
 function onActivate(e) {
