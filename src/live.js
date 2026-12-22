@@ -106,6 +106,30 @@ function win() {
   }
 }
 const RLABEL = () => { const [a, b] = win(), f = (x) => new Date(x).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }); return { today: "today", yesterday: "yesterday", "7": "last 7 days", "30": "last 30 days", mtd: "this month", lm: "last month", all: "since 17 Sep" }[state.range] || (a === b ? f(a) : f(a) + " – " + f(b)); };
+// The main dashboard's spend for the same period, so the two can be compared side by side:
+// Meta from the Creative Performance sheet (spread evenly over the days each ad ran) plus Google Ads daily cost.
+let APP = null;
+const loadGlobal = (src, names) => new Promise((res) => { const sc = document.createElement("script"); sc.src = src; sc.onload = () => { const o = {}; for (const n of names) try { o[n] = (0, eval)(n); } catch { /* missing */ } res(o); }; sc.onerror = () => res({}); document.head.appendChild(sc); });
+async function loadApp() {
+  if (APP) return;
+  const [a, b] = await Promise.all([loadGlobal("/legacy/data_spend.js", ["M_SPEND", "M_SPEND_THROUGH"]), loadGlobal("/legacy/data_google.js", ["G_DAILY", "G_ADS", "G_AGS"])]);
+  APP = Object.assign({}, a, b);
+}
+function appSpend() {
+  if (!APP || !APP.M_SPEND) return null;
+  const [a, b] = win(), all = state.range === "all", day = (x) => Date.parse(x + "T00:00:00Z");
+  let meta = 0, google = 0;
+  for (const s of Object.values(APP.M_SPEND)) {
+    if (all) { meta += s[0]; continue; }
+    const f = day(s[6]), l = day(s[7]), lo = Math.max(f, a), hi = Math.min(l, b), run = Math.round((l - f) / DAY) + 1;
+    if (hi >= lo) meta += s[0] * ((Math.round((hi - lo) / DAY) + 1) / run);
+  }
+  // Google: each ad's cost, times its campaign's share of daily spend inside the period (as the main dashboard)
+  const share = {};
+  for (const [cid, days] of Object.entries(APP.G_DAILY || {})) { let tot = 0, w = 0; for (const [k, v] of Object.entries(days)) { const d = Date.UTC(2026, +k.slice(0, 2) - 1, +k.slice(2)); tot += v; if (d >= a && d <= b) w += v; } share[cid] = tot ? w / tot : 0; }
+  for (const g of APP.G_ADS || []) { const ag = (APP.G_AGS || {})[g[1]], camp = ag && ag[1]; google += (+g[4] || 0) * (all ? 1 : camp in share ? share[camp] : 0); }
+  return { meta, google, through: APP.M_SPEND_THROUGH };
+}
 const counted = (l) => state.basis === "all" || l.momence;
 function leadsOf(id) {
   const [a, b] = win(), cut = b < today0();
@@ -132,6 +156,7 @@ async function load(fresh) {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "server " + r.status);
     if (!SNAP || fresh || Date.now() - state.at >= POLL_MS) await loadSnap();
+    await loadApp();
     state.raw = j; state.at = Date.parse(j.at) || Date.now(); fillOptions();
     st.className = "stat live"; rebuild();
   } catch (e) {
@@ -168,7 +193,7 @@ function draw() {
       [{ active: "Active ads", inactive: "Inactive ads", all: "Ads" }[state.status], n0(rows.length), 0, state.status === "all" ? n0(rows.filter((r) => r.active).length) + " running now" : state.status === "active" ? "running now" : "paused or ended"], ["Spend", inrC(t.spend), 0, inr(t.spend)], ["Impressions", inrC(t.impressions).replace("₹", ""), 0, n0(t.reach) + " people reached"], ["Link clicks", n0(t.linkClicks), 0, pc(t.linkCtr) + " click-through"]].map(kpi).join("")}</div></div>
     <div class="kgrp b"><div class="kh"><i class="tag mom">Momence</i>Results · leads who signed up ${RL}</div><div class="kr funnel">${[
       ["Leads", n0(t.bLeads), "leads", t.cplB ? inr(t.cplB) + " per lead" : ""], ["Trials", n0(t.bTrials), "trials", rate(t.bTrials, t.bLeads)], ["Converted", n0(t.bConv), "conv", rate(t.bConv, t.bTrials)],
-      ["Revenue", inrC(t.bRev), "conv", t.cac ? "CAC " + inr(t.cac) : ""], ["ROAS", roas(t.roas), 0, t.roas ? (t.roas >= 1 ? "paying back" : "not yet paid back") : "", t.roas ? (t.roas >= 1 ? "good" : "bad") : ""]].map(kpi).join("")}</div></div>`;
+      ["Revenue", inrC(t.bRev), "conv", t.cac ? "CAC " + inr(t.cac) : ""], ["ROAS", roas(t.roas), 0, t.roas ? (t.roas >= 1 ? "paying back" : "not yet paid back") : "", t.roas ? (t.roas >= 1 ? "good" : "bad") : ""]].map(kpi).join("")}</div></div>${recon(t)}`;
   const head = `<thead><tr class="grp"><th class="l ad"></th><th colspan="${COLS.filter((c) => !c.b && !c.l).length}" class="l"><i class="tag meta">Meta</i>${RL}</th><th colspan="${COLS.filter((c) => c.b).length}" class="l b"><i class="tag mom">Momence</i>leads who signed up ${RL}</th></tr><tr>${COLS.map((c) => `<th class="${c.l ? "l ad" : ""}${c.b ? " b" : ""}${sk === c.k ? " on" : ""}" data-k="${c.k}"${c.t ? ` title="${esc(c.t)}"` : ""}>${c.h}${c.t ? '<i class="q">?</i>' : ""}${sk === c.k ? (sd > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>`;
   const body = rows.map((r) => {
     const old = state.prev.get(r.id);
@@ -198,6 +223,14 @@ function fillOptions() {
   const sets = [...new Set(inCity.filter((r) => !state.camp || r.campaign === state.camp).map((r) => r.adset))].sort();
   if (!sets.includes(state.set)) state.set = "";
   opts($("#camp"), camps, state.camp, `All campaigns (${camps.length})`); opts($("#set"), sets, state.set, `All ad sets (${sets.length})`);
+}
+function recon(t) {
+  const m = appSpend(); if (!m) return "";
+  const thr = m.through ? new Date(m.through + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
+  const filtered = state.status !== "all" || state.city || state.camp || state.set || state.fmt || state.show || state.q;
+  return `<div class="recon"><b>Main dashboard spend, ${esc(RLABEL())}: ${inrC(m.meta + m.google)}</b>
+    <span>= Meta ${inrC(m.meta)} <small>(Creative Performance sheet${thr ? ", up to " + thr : ""})</small> + Google ${inrC(m.google)}</span>
+    <span>This page: Meta ${inrC(t.spend)} <small>(live from Ads Manager${filtered ? ", for the ads and filters shown" : ""}; Google isn't included)</small></span></div>`;
 }
 const kpi = ([l, v, dd, sub, tone]) => `<div class="kpi${dd ? " link" : ""}${tone ? " " + tone : ""}"${dd ? ` data-dd="${dd}" data-ad="*" tabindex="0"` : ""}><span>${l}</span><b>${v}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
 

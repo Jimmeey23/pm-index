@@ -126,6 +126,11 @@ async function graphAll(p, token, max = 5000) {
 const act = (list, type) => { const a = (list || []).find((x) => x.action_type === type); return a ? +a.value : 0; };
 const LEAD_TYPES = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"];
 // range: a preset name, or "custom" with since/until (YYYY-MM-DD). status: active | inactive | all.
+const longCache = new Map();
+async function cachedFor(key, ms, fn) {
+  const hit = longCache.get(key); if (hit && Date.now() - hit.at < ms) return hit.value;
+  const value = await fn(); longCache.set(key, { at: Date.now(), value }); return value;
+}
 async function liveAds(range, since, until, status) {
   const T = process.env.META_ACCESS_TOKEN;
   if (!T) throw Object.assign(new Error("META_ACCESS_TOKEN is not set on the server"), { status: 503 });
@@ -137,8 +142,8 @@ async function liveAds(range, since, until, status) {
   const rows = [];
   for (const acc of accounts) {
     const ads = await graphAll(`${acc}/ads?fields=id,name,effective_status,created_time,campaign{name,daily_budget,lifetime_budget},adset{name,daily_budget,lifetime_budget},creative{thumbnail_url,object_type,video_id}&filtering=${adFilter}&limit=200`, T);
-    // Insights for just these ads, 25 ids a call: one account-wide call over a long period is too big for Meta
-    const ids = ads.map((a) => a.id), chunks = []; for (let k = 0; k < ids.length; k += 25) chunks.push(ids.slice(k, k + 25));
+    // Insights for just these ads, 50 ids a call: one account-wide call over a long period is too big for Meta
+    const ids = ads.map((a) => a.id), chunks = []; for (let k = 0; k < ids.length; k += 50) chunks.push(ids.slice(k, k + 50));
     const byIds = (c) => encodeURIComponent(JSON.stringify([{ field: "ad.id", operator: "IN", value: c }]));
     // Meta answers "Please reduce the amount of data…" when a batch is too heavy: halve it and retry, down to one ad
     const split = (fn) => async function run(c) {
@@ -150,7 +155,8 @@ async function liveAds(range, since, until, status) {
     const pool = async (fn) => { const go = split(fn), out = []; for (let k = 0; k < chunks.length; k += 4) out.push(...(await Promise.all(chunks.slice(k, k + 4).map(go))).flat()); return out; };
     const [ins, life] = await Promise.all([
       pool((c) => graphAll(`${acc}/insights?level=ad&${window}&fields=ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions&filtering=${byIds(c)}&limit=100`, T)),
-      range === "maximum" ? null : pool((c) => graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${byIds(c)}&limit=100`, T))
+      // Lifetime spend changes slowly: fetch it at most every 30 minutes per account and status
+      range === "maximum" ? null : cachedFor(`life:${acc}:${status}`, 30 * 60e3, () => pool((c) => graphAll(`${acc}/insights?level=ad&date_preset=maximum&fields=ad_id,spend&filtering=${byIds(c)}&limit=100`, T)))
     ]);
     const lifeBy = new Map((life || ins).map((i) => [i.ad_id, +i.spend || 0]));
     const byAd = new Map(ins.map((i) => [i.ad_id, i]));
@@ -187,7 +193,8 @@ app.get("/api/live-ads", async (req, res) => {
     res.set("Cache-Control", "no-store").json(data);
   } catch (e) {
     console.warn("live-ads:", e.message);
-    res.status(e.status || 502).json({ error: e.message });
+    const busy = /too many calls|rate limit|request limit/i.test(e.message);
+    res.status(busy ? 429 : e.status || 502).json({ error: busy ? "Meta is limiting requests to the ad account right now. The page will try again in a minute." : e.message });
   }
 });
 
