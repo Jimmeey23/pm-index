@@ -13,6 +13,9 @@
     <div class="seg" id="range" role="group" aria-label="Date range">
       <button data-r="today" aria-pressed="true">Today</button><button data-r="yesterday">Yesterday</button><button data-r="last_7d">7 days</button><button data-r="last_30d">30 days</button><button data-r="maximum">Lifetime</button>
     </div>
+    <div class="seg" id="basis" role="group" aria-label="Which leads to count" title="Which website leads count, as the Count switch in the main dashboard">
+      <button data-b="mom" aria-pressed="true" title="Only leads Momence has as website leads (main dashboard default)">Momence leads</button><button data-b="all" aria-pressed="false" title="Every website sign-up traced to the ad">All sign-ups</button>
+    </div>
     <input id="q" type="search" placeholder="Search ad, ad set, campaign" aria-label="Search ads">
     <span id="stat" class="stat"><i class="dot"></i>Connecting…</span>
     <button id="refresh" class="btn">Refresh</button>

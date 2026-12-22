@@ -35,3 +35,18 @@ tfoot td{position:sticky;bottom:0;background:var(--card);font-weight:700;border-
 .lb{position:fixed;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center;z-index:20}.lb video,.lb img{max-width:92vw;max-height:88vh;border-radius:10px;background:#000}.lb .x{position:absolute;top:14px;right:18px;font-size:28px;color:#fff;background:none;border:0;cursor:pointer}.lb .m{color:#fff;position:absolute;bottom:20px}
 [hidden]{display:none!important}
 th.b,td.b{background:color-mix(in srgb,#16a34a 6%,var(--card))}
+
+.kpis{display:grid;grid-template-columns:1fr 1.25fr;gap:10px}@media (max-width:1100px){.kpis{grid-template-columns:1fr}}
+.kgrp{border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--card)}.kgrp.b{background:color-mix(in srgb,#16a34a 6%,var(--card))}
+.kh{font-size:11.5px;font-weight:650;color:var(--ink2);margin:0 4px 8px}.kr{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.kgrp .kpi{border:0;background:none;padding:4px 6px}
+.link{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}.kpi.link{text-decoration:none}.kpi.link:hover b,td.link:hover{color:#15803d}
+thead tr.grp th{top:0;height:30px;font-size:11px;text-transform:none;letter-spacing:0;color:var(--ink2);cursor:default;border-bottom:0}
+thead tr:not(.grp) th{top:30px}
+i.q{font-style:normal;font-size:9px;display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;border:1px solid currentColor;margin-left:4px;vertical-align:1px;opacity:.6}
+td small,.ddt small{display:block;color:var(--ink3);font-size:11.5px}
+.dd{position:relative;background:var(--card);color:var(--ink);border-radius:14px;width:min(1200px,96vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden}
+.dd .x{color:var(--ink);top:8px;right:12px}.dd-h{padding:16px 20px;border-bottom:1px solid var(--line)}.dd-h h2{margin:4px 0 8px;font-size:18px}
+.dd-s{display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:var(--ink2)}.dd-b{overflow:auto}
+.ddt th{top:0}.ddt td{vertical-align:top;white-space:normal}.sm{font-size:11.5px}
+.buys{width:auto;border-collapse:collapse}.buys td{border:0;padding:1px 8px 1px 0;font-size:12px;white-space:nowrap}

@@ -40,5 +40,6 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
 'mw',(select json_agg(json_build_array(to_char(mwl.created_at at time zone 'Asia/Kolkata','MMDD'), case when mwl.host_id=33905 then 'B' else 'M' end, case when mwm.xc is null then null else to_char(mwm.xc at time zone 'Asia/Kolkata','MMDD') end) order by mwl.created_at) from mwl left join mwm on mwm.lead_id=mwl.lead_id),
 'ml',(select max(synced_at) from momence_leads),
 'it',(select json_agg(fi order by j) from its),
+'pl',(select json_agg(pp.a order by o.created_at) from o left join (select pk, json_agg(json_build_array(to_char(payment_date at time zone 'Asia/Kolkata','YYYY-MM-DD'), it, round(val), why) order by payment_date) a from cls group by pk) pp on pp.pk=o.pk),
 'ex',(select json_object_agg(why, json_build_array(c, v)) from (select why, count(*) c, round(sum(greatest(val,0))) v from cls group by why) e),
 'sy',(select count(*) from sy), 'ss',(select max(synced_at) from momence_sales), 'bs',(select max(last_synced_at) from member_booking_sync)) j
