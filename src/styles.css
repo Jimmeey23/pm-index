@@ -297,3 +297,15 @@ table.grid tbody tr.grp.l0 td{font-size:13.5px}
 table.grid tr.grp .chev{color:var(--brand)}
 table.grid.grouped tbody tr:not(.grp) td.first{padding-left:calc(18px + var(--gd,1) * 20px)!important}
 table.grid tfoot td{border-top:2px solid var(--brand)!important;background:color-mix(in srgb,var(--brand) 7%,var(--card))!important}
+/* ---------- keep every section inside the screen ---------- */
+html,body{max-width:100%;overflow-x:hidden}
+main,section,.card,.wrap,.grid2,.cols,.row,[class*="-grid"]>*,[class*="grid"]>*{min-width:0}
+.card{max-width:100%;box-sizing:border-box}
+.scroll,.wk-table .scroll{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.scroll::-webkit-scrollbar{height:8px}.scroll::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--brand) 30%,var(--line));border-radius:8px}
+table.grid td.clip{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+table.grid td.first{min-width:160px;max-width:320px}
+.gtools,.wk-ctl,.gb-build,.wk-bar{max-width:100%;flex-wrap:wrap}
+.gb-pre{margin-left:0}
+img,video,svg,canvas{max-width:100%}
+@media (max-width:720px){.wk-ks{grid-template-columns:repeat(2,minmax(0,1fr))!important}.wk-ks .hero{grid-column:1/-1}table.grid td.first{min-width:130px}.card{padding-left:14px;padding-right:14px}}
