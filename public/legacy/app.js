@@ -79,23 +79,23 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
 
   // ---------- parsing & resolution ----------
   // Momence lead stages: one name per stage across both cities, and a broader group for each
-  const STG_GROUPS = ["New enquiry", "Contacted", "Not reachable", "Trial booked", "Trial done", "Membership sold", "Not interested or lost", "No stage in Momence"];
+  const STG_GROUPS = ["Converted", "Trial completed", "Trial scheduled", "Disqualified", "Unresponsive/unreachable", "Open", "Lost"];
   const STG_CANON = {};
   function stageName(raw, ms) {
     if (!raw) return ms && ms !== "n" && ms !== "y" && ms !== "x" ? "No stage set" : "Not a Momence lead";
     const t = String(raw).replace(/\s+/g, " ").trim(), k = t.toLowerCase();
     return STG_CANON[k] || (STG_CANON[k] = t.replace(/\b(not|for|on|and|to|my|the|or|of)\b/gi, (w) => w.toLowerCase()).replace(/^./, (c) => c.toUpperCase()));
   }
+  // Order matters: trial stages win over their reason suffix ("Trial completed - Proximity issues" is Trial completed)
   function stageGroup(st) {
     const k = (st || "").toLowerCase();
-    if (k === "not a momence lead" || k === "no stage set") return "No stage in Momence";
-    if (k.includes("membership sold")) return "Membership sold";
-    if (k.startsWith("trial scheduled") || k.startsWith("trial rescheduled")) return "Trial booked";
-    if (k.startsWith("trial completed") || k.includes("after trial") || k.includes("post trial") || k.includes("trial feedback") || k.includes("trial participants")) return "Trial done";
-    if (k.startsWith("new enquiry")) return "New enquiry";
-    if (k.includes("did not answer") || k.includes("unresponsive") || k.includes("invalid") || k.includes("language barrier")) return "Not reachable";
-    if (k.startsWith("not interested") || k.includes("dropped") || k.includes("virtual")) return "Not interested or lost";
-    return "Contacted";
+    if (k.includes("membership sold") || k.includes("converted")) return "Converted";
+    if (k.startsWith("trial completed") || k.includes("after trial") || k.includes("post trial") || k.includes("trial feedback") || k.includes("trial participants")) return "Trial completed";
+    if (k.startsWith("trial scheduled") || k.startsWith("trial rescheduled")) return "Trial scheduled";
+    if (/invalid|wrong (number|contact)|proximity|not interested|language barrier|timings? not suitable|virtual|outside|out of city|other city|disqualif|spam|duplicate/.test(k)) return "Disqualified";
+    if (/did not answer|didn't answer|unresponsive|unreachable|not reachable|no response|not responding|not picking|switched off/.test(k)) return "Unresponsive/unreachable";
+    if (/dropped|\blost\b/.test(k)) return "Lost";
+    return "Open";
   }
   let P_ALL = [], P_REF = new Date(), P_ACTIVE = false;
   function parse(snap) {
@@ -642,16 +642,13 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     y: ["Profile but no lead", "The person has a Momence profile but no lead record under any source."]
   };
   // Where each lead stands now. Buckets don't overlap, so they add up to the lead count.
-  const OUTB = [["sched", "Trials scheduled"], ["done", "Trials completed"], ["disq", "Disqualified"], ["conv", "Converted"], ["lost", "Lost"], ["open", "Open"]];
-  const OUTB_DEF = { sched: "Trial booked in Momence and not attended yet.", done: "Attended a trial (checked in) or Momence stage says trial completed, and hasn't bought yet.", disq: "Can't be worked: invalid number, wrong contact, language barrier, outside the city or wanted virtual classes.", conv: "Bought a qualifying pack or membership, or Momence stage is Membership sold.", lost: "Not interested, dropped, or stopped responding.", open: "Still being worked: new enquiry, contacted, did not answer yet, or no stage set." };
+  const OUTB = [["sched", "Trials scheduled"], ["done", "Trials completed"], ["disq", "Disqualified"], ["unr", "Unresponsive/unreachable"], ["conv", "Converted"], ["lost", "Lost"], ["open", "Open"]];
+  const OUTB_DEF = { sched: "Trial scheduled or rescheduled in Momence and not attended yet.", done: "Attended a trial (checked in) or Momence stage says trial completed, and hasn't bought yet.", disq: "Can't be worked: invalid contact, proximity issues, not interested, language barrier, timings not suitable, outside the city or wanted virtual classes.", unr: "Did not answer, unresponsive or unreachable.", conv: "Bought a qualifying pack or membership, or Momence stage is Membership sold.", lost: "Dropped or marked lost.", open: "Still being worked: new enquiry, initial contact, intro message sent, shared pricing or schedule, asked to call back, currently travelling, or no stage set." };
   function outBucket(l) {
-    const g = stageGroup(l.stage), k = (l.stage || "").toLowerCase();
-    if (l.conv || g === "Membership sold") return "conv";
-    if (l.trial || g === "Trial done") return "done";
-    if (g === "Trial booked") return "sched";
-    if (/invalid|wrong|language barrier|virtual|outside|out of city|other city|disqualif|spam|duplicate|test/.test(k)) return "disq";
-    if (g === "Not interested or lost" || /unresponsive|not interested|dropped|lost|no response/.test(k)) return "lost";
-    return "open";
+    const g = stageGroup(l.stage);
+    if (l.conv || g === "Converted") return "conv";
+    if (l.trial || g === "Trial completed") return "done";
+    return { "Trial scheduled": "sched", Disqualified: "disq", "Unresponsive/unreachable": "unr", Lost: "lost" }[g] || "open";
   }
   // Cell keys used by weekly drill-down: M, G, P (Meta+Google), bm/bx backend, mm/mx Momence, r<kind> reason, o<bucket><plat>
   function wkPick(l, k) {
@@ -1310,7 +1307,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const mk = (title, first, extraCols, list, rowFn) => { const l2 = capList(title, list, NOUN[title] || "rows"); return { title, cols: [{ h: first, t: "text", w: 34 }].concat(extraCols).concat(RC), rows: l2.map((g) => (g.other ? g.lab.concat(g.v) : rowFn(g))), sum: true, capped: l2.length < list.length ? CAP[title] : 0, of: list.length }; };
     const tables = [];
     if (o.sec.plat) { const l = roll((x) => x.r.plat, (x) => [x.r.plat === "Other" ? "Other (no ad)" : x.r.plat]); tables.push(mk("Platforms", "Platform", [], l, (g) => [g.lab[0]].concat(g.v))); }
-    if (o.sec.stage !== false && o.sec.stage !== undefined) { const sm = tableModel("stages", rs); if (sm && sm.rows.length) { const keep = [0, 1, 5, 6, 7, 8, 9, 10, 11, 12]; tables.push({ title: "Momence stages", note: "Where each counted lead stands in Momence today, from the stage on its Momence lead, grouped from new enquiry to membership sold.", cols: keep.map((i) => sm.cols[i]).map((c) => Object.assign({}, c, { hide: c.h === "Leads with visit data" })), rows: sm.rows.map((r) => keep.map((i) => r[i])), sum: true }); } }
+    if (o.sec.stage !== false && o.sec.stage !== undefined) { const sm = tableModel("stages", rs); if (sm && sm.rows.length) { const keep = [0, 1, 5, 6, 7, 8, 9, 10, 11, 12]; tables.push({ title: "Momence stages", note: "Where each counted lead stands in Momence today, from the stage on its Momence lead, grouped into Converted, Trial completed, Trial scheduled, Disqualified, Unresponsive/unreachable, Open and Lost.", cols: keep.map((i) => sm.cols[i]).map((c) => Object.assign({}, c, { hide: c.h === "Leads with visit data" })), rows: sm.rows.map((r) => keep.map((i) => r[i])), sum: true }); } }
     if (o.sec.studio) { const g2 = [...group(leads, "studio").entries()].map(([s2, ls]) => [STUDIOS[s2][0], STUDIOS[s2][1]].concat(vals(null, null, null, stats(ls)))).sort((p, q) => q[6] - p[6]); tables.push({ title: "Studios", cols: [{ h: "Studio", t: "text", w: 24 }, { h: "City", t: "text" }].concat(RC), rows: g2, sum: true, note: "Spend is shown by campaign, not by studio." }); }
     if (o.sec.camp) tables.push(mk("Campaigns", "Campaign", [{ h: "Platform", t: "text" }], roll((x) => x.kk.camp || x.r.camp, (x) => [x.r.camp, x.r.plat]), (g) => g.lab.concat(g.v)));
     if (o.sec.set) tables.push(mk("Ad sets and ad groups", "Ad set or ad group", [{ h: "Campaign", t: "text", w: 30 }, { h: "Platform", t: "text" }], roll((x) => x.kk.set || x.r.set, (x) => [x.r.set, x.r.camp, x.r.plat]), (g) => g.lab.concat(g.v)));
@@ -1541,7 +1538,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       y = doc.lastAutoTable.finalY + 22;
     }
     // ---- Sections
-    const blurb = { "Momence stages": "Where each counted lead stands in Momence today, from the stage on its Momence lead, grouped from new enquiry to membership sold.", Platforms: "", Studios: "Trials and conversions by the studio each lead chose. Spend is tracked by campaign, so it is not split by studio.", Campaigns: null, "Ad sets and ad groups": null, Ads: null, Creatives: "The same creative rolled up across every ad set and campaign that ran it.", "Lead list": "Every unique lead in the period, newest first." };
+    const blurb = { "Momence stages": "Where each counted lead stands in Momence today, from the stage on its Momence lead, grouped into Converted, Trial completed, Trial scheduled, Disqualified, Unresponsive/unreachable, Open and Lost.", Platforms: "", Studios: "Trials and conversions by the studio each lead chose. Spend is tracked by campaign, so it is not split by studio.", Campaigns: null, "Ad sets and ad groups": null, Ads: null, Creatives: "The same creative rolled up across every ad set and campaign that ran it.", "Lead list": "Every unique lead in the period, newest first." };
     const noun = { Platforms: "platform", Campaigns: "campaign", "Ad sets and ad groups": "ad set or ad group", Ads: "ad", Creatives: "creative" };
     for (const t of R.tables) {
       const lead = (blurb[t.title] || "") + (noun[t.title] ? (blurb[t.title] ? " " : "") + readout(t, noun[t.title]) : "");
