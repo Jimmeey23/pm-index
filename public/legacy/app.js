@@ -802,13 +802,164 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     </ul>`;
   }
 
+  // ---------- compare periods side by side ----------
+  // Each period is a preset (follows today) or fixed dates. All other page filters apply to every period.
+  const CMP_MAX = 6, CMP_COL = ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#0ea5e9"];
+  const CMP_M = {
+    leads: ["Leads", "int", 1, (s) => s.leads, true], trials: ["Trials attended", "int", 1, (s) => s.trials, true],
+    trate: ["Lead to trial", "pct", 1, (s) => (s.known ? s.trials / s.known : null)], conv: ["Converted", "int", 1, (s) => s.conv, true],
+    crate: ["Lead to conversion", "pct", 1, (s) => (s.leads ? s.conv / s.leads : null)], rev: ["Revenue", "inr", 1, (s) => s.rev, true],
+    spend: ["Spend", "inr", 0, (s) => s.spend, true], cpl: ["Cost per lead", "inr", -1, (s) => (s.leads && s.spend ? s.spend / s.leads : null)],
+    cac: ["Cost per conversion", "inr", -1, (s) => (s.conv && s.spend ? s.spend / s.conv : null)], roas: ["ROAS", "x", 1, (s) => (s.spend ? s.rev / s.spend : null)],
+    sched: ["Trials scheduled", "int", 1, (s) => s.ob.sched, true], done: ["Trials completed", "int", 1, (s) => s.ob.done, true], disq: ["Disqualified", "int", -1, (s) => s.ob.disq, true],
+    unr: ["Unresponsive/unreachable", "int", -1, (s) => s.ob.unr, true], open: ["Open", "int", 0, (s) => s.ob.open, true], lost: ["Lost", "int", -1, (s) => s.ob.lost, true]
+  };
+  const CMP_DEF_M = ["leads", "trials", "trate", "conv", "crate", "rev", "spend", "cpl", "cac", "roas"];
+  const CMP_BY = { none: "No breakdown", plat: "Platform", city: "City", studio: "Studio", sgroup: "Stage group", camp: "Campaign" };
+  const CMP_PRE = {
+    wk: ["This week vs last week", () => [{ p: "wk" }, { p: "lw" }]],
+    mo: ["This month vs last month", () => [{ p: "mtd" }, { p: "lm" }]],
+    mtd: ["Month to date vs same days last month", (ref) => { const e = isoDay(periodRange("7", ref)[1]), y = +e.slice(0, 4), m = +e.slice(5, 7), d = +e.slice(8); const pm = new Date(Date.UTC(y, m - 2, 1)), last = new Date(Date.UTC(y, m - 1, 0)).getUTCDate(); return [{ p: "mtd" }, { p: "custom", from: isoDay(pm), to: isoDay(new Date(Date.UTC(y, m - 2, Math.min(d, last)))) }]; }],
+    d30: ["Last 30 days vs the 30 before", (ref) => [{ p: "30" }, cmpShift({ p: "30" }, ref, 1)]],
+    w4: ["Last 4 reporting weeks", (ref) => [0, 1, 2, 3].map((i) => { const [a, b] = weekRange(ref, i + 1); return { p: "custom", from: isoDay(a), to: isoDay(b) }; })],
+    m3: ["Last 3 months", (ref) => [1, 2, 3].map((i) => { const e = periodRange("7", ref)[1]; return { p: "custom", from: isoDay(new Date(Date.UTC(e.getUTCFullYear(), e.getUTCMonth() - i, 1))), to: isoDay(new Date(Date.UTC(e.getUTCFullYear(), e.getUTCMonth() - i + 1, 0))) }; })]
+  };
+  const cmpRange = (pd, ref) => periodRange(pd.p, ref, pd);
+  // The period of the same length right before pd, n steps back
+  function cmpShift(pd, ref, n) { const [a, b] = cmpRange(pd, ref), len = Math.round((b - a) / 864e5) + 1; return { p: "custom", from: isoDay(new Date(+a - n * len * 864e5)), to: isoDay(new Date(+b - n * len * 864e5)) }; }
+  function cmpState(state) {
+    const u = state.ui;
+    if (!u.cmp) u.cmp = { per: CMP_PRE.wk[1](state.ref), base: 1, delta: "pct", norm: false, by: "none", byM: "leads", m: CMP_DEF_M.slice(), hl: true, bars: true, mopen: false, top: 8 };
+    const c = u.cmp; if (c.base >= c.per.length) c.base = 0; return c;
+  }
+  const cmpLabel = (pd, ref) => { const [a, b] = cmpRange(pd, ref), o = { day: "numeric", month: "short", timeZone: "UTC" }; return pd.p !== "custom" ? PERIODS[pd.p] : a.getUTCDate() === 1 && new Date(+b + 864e5).getUTCDate() === 1 && a.getUTCMonth() === b.getUTCMonth() ? a.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }) : +a === +b ? a.toLocaleDateString("en-IN", o) : `${a.toLocaleDateString("en-IN", o)} – ${b.toLocaleDateString("en-IN", o)}`; };
+  function cmpStats(ls, f, ref) {
+    const s = stats(ls); s.spend = periodSpend(ls, f, ref); s.ob = { sched: 0, done: 0, disq: 0, unr: 0, conv: 0, lost: 0, open: 0 };
+    for (const l of ls) s.ob[outBucket(l)]++; return s;
+  }
+  function cmpModel(state) {
+    const c = cmpState(state), { all, f, ref } = state, key = c.by !== "none" ? WK_DIMS[c.by][1] : null;
+    return c.per.map((pd) => {
+      const pf = Object.assign({}, f, { period: "custom", from: isoDay(cmpRange(pd, ref)[0]), to: isoDay(cmpRange(pd, ref)[1]) }), ls = filterLeads(all, pf, ref), [a, b] = cmpRange(pd, ref);
+      const r = { pd, a, b, days: Math.round((b - a) / 864e5) + 1, label: cmpLabel(pd, ref), s: cmpStats(ls, pf, ref), seg: new Map(), names: new Map() };
+      if (key) { const g = new Map(); for (const l of ls) { const k = String(key(l)); if (!g.has(k)) { g.set(k, []); r.names.set(k, WK_DIMS[c.by][2](k, l)); } g.get(k).push(l); } for (const [k, v] of g) r.seg.set(k, cmpStats(v, Object.assign({}, pf, c.by === "camp" ? { camps: [k] } : {}), ref)); }
+      return r;
+    });
+  }
+  function cpVal(c, r, m, s) { const d = CMP_M[m], v = d[3](s); return v != null && c.norm && d[4] ? v / r.days : v; }
+  function cmpFmt(v, t, norm) {
+    if (v == null || !isFinite(v)) return "–";
+    if (t === "pct") return (v * 100).toFixed(1).replace(/\.0$/, "") + "%";
+    if (t === "x") return v.toFixed(2) + "×";
+    if (t === "inr") return "₹" + (norm && v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString("en-IN"));
+    return norm ? (v < 10 ? v.toFixed(2) : v.toFixed(1)) : Math.round(v).toLocaleString("en-IN");
+  }
+  function cmpDelta(c, m, v, bv) {
+    if (c.delta === "off" || v == null || bv == null || !isFinite(v) || !isFinite(bv)) return "";
+    const d = CMP_M[m], dir = d[2], diff = v - bv; if (Math.abs(diff) < 1e-9) return '<small class="cp-d eq">no change</small>';
+    const good = dir === 0 ? "" : (diff > 0) === (dir > 0) ? "up" : "dn", arr = diff > 0 ? "▲" : "▼";
+    let txt; if (c.delta === "pct" || d[1] === "pct") txt = d[1] === "pct" ? `${Math.abs(diff * 100).toFixed(1).replace(/\.0$/, "")} pts` : bv ? `${Math.abs(Math.round((diff / Math.abs(bv)) * 100))}%` : "new";
+    else txt = cmpFmt(Math.abs(diff), d[1], c.norm);
+    return `<small class="cp-d ${good}">${arr} ${txt}</small>`;
+  }
+  // One table row: a label, then a value per period with bar, delta and best/worst marks
+  function cmpRowHTML(c, rows, m, getS, label, cls) {
+    const d = CMP_M[m], vals = rows.map((r) => { const s = getS(r); return s ? cpVal(c, r, m, s) : null; }), fin = vals.filter((v) => v != null && isFinite(v));
+    const max = Math.max(0, ...fin.map(Math.abs)), bv = vals[c.base], hi = fin.length > 1 && d[2] ? (d[2] > 0 ? Math.max(...fin) : Math.min(...fin)) : null, lo = fin.length > 1 && d[2] ? (d[2] > 0 ? Math.min(...fin) : Math.max(...fin)) : null;
+    const cells = vals.map((v, i) => {
+      const mark = c.hl && hi !== lo && v != null ? (v === hi ? " best" : v === lo ? " worst" : "") : "";
+      const bar = c.bars && v != null && max ? `<i class="cp-bar" style="width:${(Math.abs(v) / max) * 100}%;background:${CMP_COL[i % CMP_COL.length]}"></i>` : "";
+      return `<td class="num${mark}${i === c.base ? " base" : ""}"><span class="cp-v">${cmpFmt(v, d[1], c.norm && d[4])}</span>${bar}${i === c.base ? "" : cmpDelta(c, m, v, bv)}</td>`;
+    }).join("");
+    return `<tr class="${cls || ""}"><th class="l" scope="row" title="${esc(METRIC[m] ? METRIC[m][1] : d[0])}">${label}</th>${cells}</tr>`;
+  }
+  function cmpCtlHTML(state) {
+    const c = cmpState(state), ref = state.ref, opt = (v, lab, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(lab)}</option>`;
+    const pers = c.per.map((pd, i) => { const [a, b] = cmpRange(pd, ref); return `<div class="cp-p" style="--pc:${CMP_COL[i % CMP_COL.length]}">
+      <div class="cp-ph"><i></i><b>Period ${i + 1}</b>${i === c.base ? '<span class="cp-tag">Baseline</span>' : `<button class="lnk" data-cpbase="${i}" title="Compare every other period against this one">Make baseline</button>`}<span class="cp-sp"></span>${i ? `<button class="cp-x" data-cpup="${i}" title="Move left" aria-label="Move period ${i + 1} left">←</button>` : ""}${c.per.length > 2 ? `<button class="cp-x" data-cpdel="${i}" title="Remove" aria-label="Remove period ${i + 1}">×</button>` : ""}</div>
+      <select data-cpp="${i}" aria-label="Period ${i + 1}">${["wk", "lw", "7", "30", "mtd", "lm", "all"].map((p) => opt(p, PERIODS[p], pd.p === p)).join("")}${opt("custom", "Custom dates", pd.p === "custom")}</select>
+      <div class="cp-dt"><input type="date" data-cpfrom="${i}" min="2026-09-17" value="${isoDay(a)}" aria-label="Period ${i + 1} from"><span>to</span><input type="date" data-cpto="${i}" min="2026-09-17" value="${isoDay(b)}" aria-label="Period ${i + 1} to"></div>
+      <small class="muted">${Math.round((b - a) / 864e5) + 1} days</small></div>`; }).join("");
+    const add = c.per.length < CMP_MAX ? `<div class="cp-add"><button class="wk-btn" data-cpadd="prev" title="Same length, right before the earliest period">+ Previous period</button><button class="wk-btn" data-cpadd="ly" title="The first period, one month earlier">+ Month earlier</button><button class="wk-btn" data-cpadd="dup" title="Copy the last period to edit its dates">+ Custom</button></div>` : `<div class="cp-add muted sm">Up to ${CMP_MAX} periods</div>`;
+    const mchips = Object.entries(CMP_M).map(([k, d]) => `<button class="chip" data-cpm="${k}" aria-pressed="${c.m.includes(k)}">${esc(d[0])}</button>`).join("");
+    return `<div class="cp-pre"><span class="gb-lab">Quick compare</span>${Object.entries(CMP_PRE).map(([k, p]) => `<button class="chip" data-cppre="${k}">${esc(p[0])}</button>`).join("")}</div>
+      <div class="cp-ps">${pers}${add}</div>
+      <div class="wk-ctl cp-ctl">
+        <label><span>Show change as</span><select id="cpdelta">${opt("pct", "Percent", c.delta === "pct")}${opt("abs", "Difference", c.delta === "abs")}${opt("off", "Hide change", c.delta === "off")}</select></label>
+        <label><span>Break down by</span><select id="cpby">${Object.entries(CMP_BY).map(([k, v]) => opt(k, v, c.by === k)).join("")}</select></label>
+        ${c.by !== "none" ? `<label><span>Breakdown metric</span><select id="cpbym">${Object.entries(CMP_M).map(([k, d]) => opt(k, d[0], c.byM === k)).join("")}</select></label><label><span>Rows</span><select id="cptop">${[5, 8, 15, 50].map((n) => opt(n, n === 50 ? "All" : "Top " + n, c.top === n)).join("")}</select></label>` : ""}
+        <label class="wk-chk" title="Divide counts, revenue and spend by the number of days, so periods of different length compare fairly"><input type="checkbox" id="cpnorm"${c.norm ? " checked" : ""}> Per day</label>
+        <label class="wk-chk"><input type="checkbox" id="cphl"${c.hl ? " checked" : ""}> Mark best and worst</label>
+        <label class="wk-chk"><input type="checkbox" id="cpbars"${c.bars ? " checked" : ""}> Bars</label>
+        <button class="wk-btn" data-cpmt="1" aria-expanded="${c.mopen}">Metrics (${c.m.length}) ${c.mopen ? "▴" : "▾"}</button>
+        <button class="wk-btn" data-cpcopy="1" title="Copy the table to paste into a sheet">Copy table</button>
+        <button class="wk-btn" data-cpswap="1" title="Reverse the period order">Reverse order</button></div>
+      ${c.mopen ? `<div class="chips cp-ms">${mchips}<button class="lnk" data-cpmall="1">All</button><button class="lnk" data-cpmall="0">Default</button></div>` : ""}`;
+  }
+  function cmpHTML(state) {
+    const c = cmpState(state), rows = cmpModel(state), ms = c.m.filter((k) => CMP_M[k]);
+    const head = `<tr><th class="l">${c.norm ? "Metric, per day" : "Metric"}</th>${rows.map((r, i) => `<th class="num cp-th${i === c.base ? " base" : ""}" style="--pc:${CMP_COL[i % CMP_COL.length]}"><i></i>${esc(r.label)}<small>${r.days} days${i === c.base ? " · baseline" : ""}</small><button class="lnk" data-cpuse="${i}" title="Set the page's period filter to these dates">Use for page</button></th>`).join("")}</tr>`;
+    let body = ms.map((m) => cmpRowHTML(c, rows, m, (r) => r.s, esc(CMP_M[m][0]))).join("");
+    let seg = "";
+    if (c.by !== "none") {
+      const keys = new Map(); rows.forEach((r) => r.seg.forEach((s, k) => { keys.set(k, (keys.get(k) || 0) + Math.abs(cpVal(c, r, c.byM, s) || 0)); if (!keys.names) keys.names = {}; keys.names[k] = r.names.get(k); }));
+      const ord = [...keys.keys()].sort((a, b) => keys.get(b) - keys.get(a)), shown = ord.slice(0, c.top);
+      seg = `<tr class="cp-sec"><th class="l" colspan="${rows.length + 1}">${esc(CMP_M[c.byM][0])} by ${esc(CMP_BY[c.by].toLowerCase())}${ord.length > shown.length ? ` <small class="muted">top ${shown.length} of ${ord.length}</small>` : ""}</th></tr>` +
+        shown.map((k) => cmpRowHTML(c, rows, c.byM, (r) => r.seg.get(k), esc(keys.names[k] || k), "cp-seg")).join("");
+    }
+    const tbl = `<div class="cp-wrap"><table class="cp-t"><thead>${head}</thead><tbody>${body}${seg}</tbody></table></div>`;
+    // Headline: the biggest movers vs the baseline among counted metrics
+    const bs = rows[c.base], movers = [];
+    rows.forEach((r, i) => { if (i === c.base) return; ["leads", "conv", "rev", "cac", "crate"].forEach((m) => { const v = cpVal(c, r, m, r.s), bv = cpVal(c, bs, m, bs.s); if (v != null && bv && isFinite(v)) movers.push([m, i, (v - bv) / Math.abs(bv)]); }); });
+    movers.sort((p, q) => Math.abs(q[2]) - Math.abs(p[2]));
+    const sum = movers.slice(0, 3).map(([m, i, ch]) => { const dir = CMP_M[m][2], good = (ch > 0) === (dir > 0); return `<span class="cp-mv ${good ? "up" : "dn"}"><b>${esc(CMP_M[m][0])}</b> ${ch > 0 ? "▲" : "▼"} ${Math.abs(Math.round(ch * 100))}% <small>${esc(rows[i].label)} vs ${esc(bs.label)}</small></span>`; }).join("");
+    const warn = rows.some((r) => r.days !== rows[0].days) && !c.norm ? '<p class="muted sm cp-w">Periods have different lengths. Tick <b>Per day</b> to compare like for like.</p>' : "";
+    return `${sum ? `<div class="cp-mvs">${sum}</div>` : ""}${warn}${tbl}<p class="muted sm">Every period uses the filters above except the date. Conversions count only purchases made by each period's last day, so a recent period can look lower until its leads have had time to buy. Change is shown against the baseline; green means better, red worse (for costs, lower is better).</p>`;
+  }
+  function cmpTSV(state) {
+    const c = cmpState(state), rows = cmpModel(state), out = [["Metric"].concat(rows.map((r) => `${r.label} (${isoDay(r.a)} to ${isoDay(r.b)})`))];
+    const line = (lab, m, get) => out.push([lab].concat(rows.map((r) => { const s = get(r), v = s ? cpVal(c, r, m, s) : null; return v == null || !isFinite(v) ? "" : CMP_M[m][1] === "pct" ? (v * 100).toFixed(1) + "%" : String(Math.round(v * 100) / 100); })));
+    c.m.forEach((m) => line(CMP_M[m][0], m, (r) => r.s));
+    if (c.by !== "none") { const ks = new Set(); rows.forEach((r) => r.seg.forEach((_, k) => ks.add(k))); for (const k of ks) { const nm = rows.map((r) => r.names.get(k)).find(Boolean) || k; line(`${CMP_BY[c.by]}: ${nm} · ${CMP_M[c.byM][0]}`, c.byM, (r) => r.seg.get(k)); } }
+    return out.map((r) => r.join("\t")).join("\n");
+  }
+  // Event handling for the compare card; returns true when it handled the event
+  function cmpEvent(e, state, draw, toast) {
+    const c = cmpState(state), t = e.target, ref = state.ref;
+    if (e.type === "click") {
+      const b = t.closest("[data-cppre],[data-cpbase],[data-cpdel],[data-cpup],[data-cpadd],[data-cpm],[data-cpmall],[data-cpmt],[data-cpcopy],[data-cpswap],[data-cpuse]"); if (!b) return false;
+      const d = b.dataset;
+      if (d.cppre) { c.per = CMP_PRE[d.cppre][1](ref); c.base = d.cppre === "w4" || d.cppre === "m3" ? c.per.length - 1 : 1; }
+      else if (d.cpbase) c.base = +d.cpbase;
+      else if (d.cpdel) { const i = +d.cpdel; c.per.splice(i, 1); if (c.base === i) c.base = 0; else if (c.base > i) c.base--; }
+      else if (d.cpup) { const i = +d.cpup; [c.per[i - 1], c.per[i]] = [c.per[i], c.per[i - 1]]; if (c.base === i) c.base--; else if (c.base === i - 1) c.base++; }
+      else if (d.cpadd) { if (c.per.length >= CMP_MAX) return true; const earliest = c.per.reduce((x, p) => (cmpRange(p, ref)[0] < cmpRange(x, ref)[0] ? p : x)); if (d.cpadd === "prev") c.per.push(cmpShift(earliest, ref, 1)); else if (d.cpadd === "ly") { const [a, b2] = cmpRange(c.per[0], ref), mb = (x) => { const y = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() - 1, 1)), last = new Date(Date.UTC(y.getUTCFullYear(), y.getUTCMonth() + 1, 0)).getUTCDate(); return isoDay(new Date(Date.UTC(y.getUTCFullYear(), y.getUTCMonth(), Math.min(x.getUTCDate(), last)))); }; c.per.push({ p: "custom", from: mb(a), to: mb(b2) }); } else { const [a, b2] = cmpRange(c.per[c.per.length - 1], ref); c.per.push({ p: "custom", from: isoDay(a), to: isoDay(b2) }); } }
+      else if (d.cpm) c.m = c.m.includes(d.cpm) ? c.m.filter((x) => x !== d.cpm) : Object.keys(CMP_M).filter((k) => k === d.cpm || c.m.includes(k));
+      else if (d.cpmall) c.m = d.cpmall === "1" ? Object.keys(CMP_M) : CMP_DEF_M.slice();
+      else if (d.cpmt) c.mopen = !c.mopen;
+      else if (d.cpswap) { c.per.reverse(); c.base = c.per.length - 1 - c.base; }
+      else if (d.cpuse) { const [a, b2] = cmpRange(c.per[+d.cpuse], ref); state.f.period = "custom"; state.f.from = isoDay(a); state.f.to = isoDay(b2); toast && toast("Page now shows " + cmpLabel(c.per[+d.cpuse], ref)); }
+      else if (d.cpcopy) { const txt = cmpTSV(state); (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast && toast("Comparison copied. Paste it into a sheet."), () => toast && toast("Couldn't copy in this view")); return true; }
+      draw(); return true;
+    }
+    if (e.type === "change") {
+      if (t.matches("[data-cpp]")) { const i = +t.dataset.cpp; c.per[i] = t.value === "custom" ? Object.assign({ p: "custom" }, (() => { const [a, b] = cmpRange(c.per[i], ref); return { from: isoDay(a), to: isoDay(b) }; })()) : { p: t.value }; }
+      else if (t.matches("[data-cpfrom],[data-cpto]")) { const i = +(t.dataset.cpfrom || t.dataset.cpto), [a, b] = cmpRange(c.per[i], ref); c.per[i] = { p: "custom", from: t.dataset.cpfrom != null ? t.value || isoDay(a) : isoDay(a), to: t.dataset.cpto != null ? t.value || isoDay(b) : isoDay(b) }; }
+      else if (t.id === "cpdelta") c.delta = t.value; else if (t.id === "cpby") c.by = t.value; else if (t.id === "cpbym") c.byM = t.value; else if (t.id === "cptop") c.top = +t.value;
+      else if (t.id === "cpnorm") c.norm = t.checked; else if (t.id === "cphl") c.hl = t.checked; else if (t.id === "cpbars") c.bars = t.checked;
+      else return false;
+      draw(); return true;
+    }
+    return false;
+  }
+
   function renderAll(state) {
     P_BASIS = state.f.base || "mom";
     const { all, f, ref, live, snap } = state, leads = filterLeads(all, f, ref);
     VIEW.clear();
     return {
       filters: filterPanel(all, f, ref, state.ui.open, leads.length, state.ui.fopen),
-      kpis: kpis(all, leads, f, ref, snap), wkctl: weeklyCtlHTML(state), weekly: weeklyHTML(state), srcout: srcOutcomeHTML(leads, (k, p) => k === "n" ? DD(p && p !== "A" ? "plat" : "all", p && p !== "A" ? p : "", "leads") : DD("out", k, "leads", p && p !== "A" ? p : undefined)), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
+      kpis: kpis(all, leads, f, ref, snap), wkctl: weeklyCtlHTML(state), weekly: weeklyHTML(state), cmpctl: cmpCtlHTML(state), cmp: cmpHTML(state), srcout: srcOutcomeHTML(leads, (k, p) => k === "n" ? DD(p && p !== "A" ? "plat" : "all", p && p !== "A" ? p : "", "leads") : DD("out", k, "leads", p && p !== "A" ? p : undefined)), recon: reconHTML(all, f, ref, snap), funnel: funnel(leads), trend: trend(leads, f, ref), studios: studioBars(leads), insights: insights(leads, f),
       ads: gridHTML("ads", tableModel("ads", state), state), cre: gridHTML("cre", tableModel("cre", state), state),
       camps: gridHTML("camps", tableModel("camps", state), state), buys: purchases(leads, snap, state), google: gridHTML("google", tableModel("google", state), state), stages: gridHTML("stages", tableModel("stages", state), state), feed: gridHTML("feed", tableModel("feed", state), state), quality: quality(all, snap)
     };
@@ -1765,6 +1916,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}
     (async () => { let d = null; try { d = root.claude && root.claude.use ? await root.claude.use("downloads") : null; } catch (e) { d = null; } if (!d) document.querySelectorAll(".needs-dl").forEach((b) => { b.hidden = true; }); })();
     document.addEventListener("click", (e) => {
       const f = state.f;
+      if (cmpEvent(e, state, draw, toast)) return;
       const wb = e.target.closest("[data-wkdel],[data-wkup],[data-wkpre]");
       if (wb) { const u = state.ui, d = u.wkDims.slice(); if (wb.dataset.wkpre) u.wkDims = wb.dataset.wkpre.split(","); else if (wb.dataset.wkdel) { d.splice(+wb.dataset.wkdel, 1); u.wkDims = d; } else { const i = +wb.dataset.wkup; [d[i - 1], d[i]] = [d[i], d[i - 1]]; u.wkDims = d; } draw(); return; }
       const xb = e.target.closest("[data-exp]"); if (xb) { const det = xb.closest("details"); if (det) det.open = false; state.ddList = null; runExport(xb.dataset.exp, xb.dataset.fmt, state, toast); return; }
@@ -1806,6 +1958,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}
     });
     document.addEventListener("change", (e) => {
       const t = e.target, f = state.f;
+      if (cmpEvent(e, state, draw, toast)) return;
       if (gridChange(e, state, () => draw())) return;
       if (t.matches("[data-list]")) { const k = t.dataset.list; f[k] = t.checked ? f[k].concat([t.value]) : f[k].filter((x) => x !== t.value); if (k === "camps" && !t.checked) { const keep = new Set(state.all.filter((l) => f.camps.includes(l.campKey)).map((l) => l.setKey)); if (f.camps.length) f.sets = f.sets.filter((x) => keep.has(x)); } draw(); return; }
       if (t.id === "ffrom" || t.id === "fto") { const fr = $("#ffrom").value, to = $("#fto").value; f.period = "custom"; f.from = fr; f.to = to; draw(); return; }
