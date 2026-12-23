@@ -712,12 +712,12 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     return { M: () => l.ch === "M" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), G: () => l.ch === "G" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), P: () => mk === "w" || mk === "p" || P_BASIS !== "mom", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" && mk !== "p" }[k] ? { M: () => l.ch === "M" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), G: () => l.ch === "G" && (mk === "w" || mk === "p" || P_BASIS !== "mom"), P: () => mk === "w" || mk === "p" || P_BASIS !== "mom", S: () => true, L: () => WK_LEGIT.has(mk), U: () => !WK_LEGIT.has(mk) && mk !== "w" && mk !== "p" }[k]() : k[0] === "r" ? mk === k.slice(1) : true;
   }
   function wkRow(ls) {
-    const c = { M: 0, G: 0, P: 0, S: 0, L: 0, U: 0, why: {}, src: {} };
+    const c = { M: 0, G: 0, P: 0, S: 0, L: 0, U: 0, W: 0, why: {}, src: {} };
     for (const l of ls) {
       if (l.ch !== "M" && l.ch !== "G") continue;
       const k = msKind(l); c.S++;
       if (P_BASIS !== "mom") { c.P++; c[l.ch]++; }
-      if (k === "w" || k === "p") { if (P_BASIS === "mom") { c.P++; c[l.ch]++; } if (k === "p") c.why.p = (c.why.p || 0) + 1; } else { (WK_LEGIT.has(k) ? c.L++ : c.U++); c.why[k] = (c.why[k] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other source"; c.src[n] = (c.src[n] || 0) + 1; } }
+      if (k === "w" || k === "p") { c.W++; if (P_BASIS === "mom") { c.P++; c[l.ch]++; } if (k === "p") c.why.p = (c.why.p || 0) + 1; } else { (WK_LEGIT.has(k) ? c.L++ : c.U++); c.why[k] = (c.why[k] || 0) + 1; if (k === "o") { const n = MSRC[l.ms.slice(1)] || "other source"; c.src[n] = (c.src[n] || 0) + 1; } }
     }
     return c;
   }
@@ -744,20 +744,20 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
       if (q && !labs.join(" ").toLowerCase().includes(q)) continue;
       const mws = mwOk ? mw.filter((x) => dims.every((k, i) => mwKey(x, k) === r.ks[i])) : null;
       const momIn = mws ? mws.filter((x) => x[2] && mwDay(x[2]) >= a && mwDay(x[2]) <= b).length : null;
-      rows.push([labs[labs.length - 1]].concat(labs.slice(0, -1)).concat([c.M, c.G, c.P, c.S, c.L, c.U, c.S ? (P_BASIS === "mom" ? c.P / (c.S - c.L || 1) : (c.S - c.L - c.U) / (c.S - c.L || 1)) : null, mws ? mws.length : null, mws ? mws.length - momIn : null, wkWhyText(c)]));
+      rows.push([labs[labs.length - 1]].concat(labs.slice(0, -1)).concat([c.M, c.G, c.P, c.W, c.S, c.L, c.U, c.S ? (P_BASIS === "mom" ? c.P / (c.S - c.L || 1) : (c.S - c.L - c.U) / (c.S - c.L || 1)) : null, mws ? mws.length : null, mws ? mws.length - momIn : null, wkWhyText(c)]));
       const dk = [rng.split("|")[0], rng.split("|")[1], "P"].concat(...dims.map((k, i) => [k, r.ks[i]])).join("|");
       const g = {}; dims.slice(0, -1).forEach((k, i) => { g[DS[i][0]] = { d: "wk", v: [rng.split("|")[0], rng.split("|")[1], "P"].concat(...dims.slice(0, i + 1).map((k2, j) => [k2, r.ks[j]])).join("|"), m: "leads" }; });
       meta.push({ dd: { d: "wk", v: dk, m: "leads" }, g });
     }
     const cols = [{ h: leaf[0], t: "text", w: 22, group: false }].concat(DS.slice(0, -1).map((D) => ({ h: D[0], t: "text", w: 18 }))).concat([
-      { h: "Meta leads", t: "int" }, { h: "Google leads", t: "int" }, { h: "Platform leads", t: "int" }, { h: "Sign-ups (backend)", t: "int" },
+      { h: "Meta leads", t: "int" }, { h: "Google leads", t: "int" }, { h: "Platform leads", t: "int" }, { h: "Momence leads", t: "int" }, { h: "Sign-ups (backend)", t: "int" },
       { h: "Left out, legitimate", t: "int" }, { h: "Unexplained gap", t: "int" }, { h: "Match rate", t: "pct", nosum: true },
       { h: "Momence website leads", t: "int", hide: !mwOk }, { h: "Momence, no sign-up", t: "int", hide: !mwOk }, { h: "Reasons", t: "text", w: 60, group: false }]);
     return { title: "Weekly lead reconciliation", firstLabel: leaf[0], cols, rows, meta, sum: true, range: [a, b], ls, mwOk, groups: DS.slice(0, -1).map((D) => D[0]) };
   }
   const WK_TIP = {
     "Meta leads": "Meta leads under the Count switch: Momence website leads, or every Meta sign-up for Platform and Backend", "Google leads": "Google leads under the Count switch: Momence website leads, or every Google sign-up for Platform and Backend", "Platform leads": "Meta plus Google under the Count switch at the top. This is the number every other table uses.",
-    "Sign-ups (backend)": "Every unique Meta and Google sign-up on the website, before checking Momence", "Left out, legitimate": "Sign-ups Momence rightly doesn't show as a new website lead: existing clients, leads logged under another source, earlier or late website leads, profiles without a lead",
+    "Momence leads": "Sign-ups that are Momence website leads (Mumbai 8082, Bengaluru 11615), including ones waiting for the next Momence sync. Counted whatever the Count switch says.", "Sign-ups (backend)": "Every unique Meta and Google sign-up on the website, before checking Momence", "Left out, legitimate": "Sign-ups Momence rightly doesn't show as a new website lead: existing clients, leads logged under another source, earlier or late website leads, profiles without a lead",
     "Unexplained gap": "Sign-ups with no Momence record at all, or not checked yet. These need follow-up.", "Match rate": "Platform leads divided by sign-ups after leaving out the legitimate cases",
     "Momence website leads": "All Momence website-source leads created on these days (Mumbai 8082, Bengaluru 11615), from any form. Shown by day or city only.", "Momence, no sign-up": "Momence website leads with no sign-up on these pages in this week", Reasons: "Why each left-out sign-up isn't a Momence website lead"
   };
