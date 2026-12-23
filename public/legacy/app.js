@@ -703,8 +703,9 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   };
   const wkDimOk = (l, dim, key) => !dim || String(WK_DIMS[dim][1](l)) === String(key);
   function wkPickFull(l, parts) {
-    const [x, y, k, d1, k1, d2, k2] = parts, d = isoDay(l.date);
-    if (d < x || d > y || !wkDimOk(l, d1, k1) || !wkDimOk(l, d2, k2)) return false;
+    const [x, y, k] = parts, d = isoDay(l.date);
+    if (d < x || d > y) return false;
+    for (let i = 3; i + 1 < parts.length; i += 2) if (!wkDimOk(l, parts[i], parts[i + 1])) return false;
     if (k[0] === "o") { const p = k.slice(-1); return (p === "A" || l.ch === p) && (P_BASIS !== "mom" || msKind(l) === "w" || msKind(l) === "p") && outBucket(l) === k.slice(1, -1); }
     if (l.ch !== "M" && l.ch !== "G") return false;
     const mk = msKind(l);
@@ -721,34 +722,38 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     return c;
   }
   const wkWhyText = (c) => Object.keys(WK_WHY).filter((k) => c.why[k]).map((k) => `${c.why[k]} ${WK_WHY[k][0].toLowerCase()}${k === "o" && Object.keys(c.src).length ? " (" + Object.entries(c.src).map(([s2, v]) => s2 + " " + v).join(", ") + ")" : ""}`).join(" · ");
-  function wkState(state) { const u = state.ui; u.wk = u.wk || 0; u.wkBy = u.wkBy || "day"; u.wkSplit = u.wkSplit || ""; u.wkQ = u.wkQ || ""; u.wkHide = u.wkHide !== false; return u; }
+  function wkState(state) { const u = state.ui; u.wk = u.wk || 0; if (!u.wkDims || !u.wkDims.length) u.wkDims = ["city", "stage"]; u.wkQ = u.wkQ || ""; u.wkHide = u.wkHide !== false; return u; }
   function weeklyModel(state) {
     const u = wkState(state), { all, f, ref, snap } = state, [a, b] = weekRange(ref, u.wk), ls = wkLeads(all, f, a, b), rng = isoDay(a) + "|" + isoDay(b);
-    const D = WK_DIMS[u.wkBy], S = u.wkSplit && u.wkSplit !== u.wkBy ? WK_DIMS[u.wkSplit] : null;
+    // Rows are every combination of the chosen dimensions. All but the last become nested groups with subtotals.
+    const dims = u.wkDims.filter((k) => WK_DIMS[k]), DS = dims.map((k) => WK_DIMS[k]), leaf = DS[DS.length - 1], onlyDay = dims.length === 1 && dims[0] === "day";
     const m = new Map();
-    for (const l of ls) { if (l.ch !== "M" && l.ch !== "G") continue; const k1 = String(D[1](l)), k2 = S ? String(S[1](l)) : ""; const key = k1 + "\u0001" + k2; if (!m.has(key)) m.set(key, { k1, k2, ls: [] }); m.get(key).ls.push(l); }
-    if (u.wkBy === "day") for (let d = +a; d <= +b; d += 864e5) { const k1 = isoDay(new Date(d)); if (!S && !m.has(k1 + "\u0001")) m.set(k1 + "\u0001", { k1, k2: "", ls: [] }); }
+    for (const l of ls) { if (l.ch !== "M" && l.ch !== "G") continue; const ks = DS.map((D) => String(D[1](l))), key = ks.join("\u0001"); if (!m.has(key)) m.set(key, { ks, ls: [] }); m.get(key).ls.push(l); }
+    if (onlyDay) for (let d = +a; d <= +b; d += 864e5) { const k1 = isoDay(new Date(d)); if (!m.has(k1)) m.set(k1, { ks: [k1], ls: [] }); }
     // Momence website leads are known by day and city only
-    const mwOk = !!(snap && snap.mw) && (u.wkBy === "day" || u.wkBy === "city") && (!S || S === WK_DIMS.city || S === WK_DIMS.day);
+    const mwOk = !!(snap && snap.mw) && dims.every((k) => k === "day" || k === "city");
     const cityOk = (h) => { const want = new Set(); f.studios.forEach((s2) => want.add(STUDIOS[s2][1])); f.cities.forEach((c2) => want.add(c2)); return !want.size || want.has(h === "B" ? "Bengaluru" : "Mumbai"); };
     const mw = mwOk ? snap.mw.filter((x) => { const d = mwDay(x[0]); return d >= a && d <= b && cityOk(x[1]); }) : [];
-    const mwKey = (x, dim) => (dim === WK_DIMS.day ? isoDay(mwDay(x[0])) : x[1] === "B" ? "Bengaluru" : "Mumbai");
+    const mwKey = (x, k) => (k === "day" ? isoDay(mwDay(x[0])) : x[1] === "B" ? "Bengaluru" : "Mumbai");
+    const hasDay = dims.includes("day"), dayI = dims.indexOf("day");
     const q = u.wkQ.toLowerCase(), rows = [], meta = [];
-    for (const r of [...m.values()].sort((x, y) => (u.wkBy === "day" ? (x.k1 < y.k1 ? -1 : x.k1 > y.k1 ? 1 : 0) : y.ls.length - x.ls.length) || (x.k2 < y.k2 ? -1 : 1))) {
-      const c = wkRow(r.ls), l0 = r.ls[0], lab = D[2](r.k1, l0), slab = S ? S[2](r.k2, l0) : "";
-      if (u.wkHide && !c.S && u.wkBy !== "day") continue;
-      if (q && !(lab + " " + slab).toLowerCase().includes(q)) continue;
-      const mws = mwOk ? mw.filter((x) => mwKey(x, D) === r.k1 && (!S || mwKey(x, S) === r.k2)) : null;
+    const ordered = [...m.values()].sort((x, y) => (hasDay ? (x.ks[dayI] < y.ks[dayI] ? -1 : x.ks[dayI] > y.ks[dayI] ? 1 : 0) : 0) || y.ls.length - x.ls.length);
+    for (const r of ordered) {
+      const c = wkRow(r.ls), l0 = r.ls[0], labs = DS.map((D, i) => D[2](r.ks[i], l0));
+      if (u.wkHide && !c.S && !onlyDay) continue;
+      if (q && !labs.join(" ").toLowerCase().includes(q)) continue;
+      const mws = mwOk ? mw.filter((x) => dims.every((k, i) => mwKey(x, k) === r.ks[i])) : null;
       const momIn = mws ? mws.filter((x) => x[2] && mwDay(x[2]) >= a && mwDay(x[2]) <= b).length : null;
-      rows.push([lab].concat(S ? [slab] : []).concat([c.M, c.G, c.P, c.S, c.L, c.U, c.S ? (P_BASIS === "mom" ? c.P / (c.S - c.L || 1) : (c.S - c.L - c.U) / (c.S - c.L || 1)) : null, mws ? mws.length : null, mws ? mws.length - momIn : null, wkWhyText(c)]));
-      const dk = [rng.split("|")[0], rng.split("|")[1], "P", u.wkBy, r.k1].concat(S ? [u.wkSplit, r.k2] : []).join("|");
-      meta.push({ dd: { d: "wk", v: dk, m: "leads" }, k1: r.k1, k2: r.k2, sortKey: u.wkBy === "day" ? r.k1 : null, g: S ? { [S[0]]: null } : {} });
+      rows.push([labs[labs.length - 1]].concat(labs.slice(0, -1)).concat([c.M, c.G, c.P, c.S, c.L, c.U, c.S ? (P_BASIS === "mom" ? c.P / (c.S - c.L || 1) : (c.S - c.L - c.U) / (c.S - c.L || 1)) : null, mws ? mws.length : null, mws ? mws.length - momIn : null, wkWhyText(c)]));
+      const dk = [rng.split("|")[0], rng.split("|")[1], "P"].concat(...dims.map((k, i) => [k, r.ks[i]])).join("|");
+      const g = {}; dims.slice(0, -1).forEach((k, i) => { g[DS[i][0]] = { d: "wk", v: [rng.split("|")[0], rng.split("|")[1], "P"].concat(...dims.slice(0, i + 1).map((k2, j) => [k2, r.ks[j]])).join("|"), m: "leads" }; });
+      meta.push({ dd: { d: "wk", v: dk, m: "leads" }, g });
     }
-    const cols = [{ h: D[0], t: "text", w: 22, group: false }].concat(S ? [{ h: S[0], t: "text", w: 18 }] : []).concat([
+    const cols = [{ h: leaf[0], t: "text", w: 22, group: false }].concat(DS.slice(0, -1).map((D) => ({ h: D[0], t: "text", w: 18 }))).concat([
       { h: "Meta leads", t: "int" }, { h: "Google leads", t: "int" }, { h: "Platform leads", t: "int" }, { h: "Sign-ups (backend)", t: "int" },
       { h: "Left out, legitimate", t: "int" }, { h: "Unexplained gap", t: "int" }, { h: "Match rate", t: "pct", nosum: true },
-      { h: "Momence website leads", t: "int" }, { h: "Momence, no sign-up", t: "int" }, { h: "Reasons", t: "text", w: 60, group: false }]);
-    return { title: "Weekly lead reconciliation", firstLabel: D[0], cols, rows, meta, sum: true, range: [a, b], ls, mwOk };
+      { h: "Momence website leads", t: "int", hide: !mwOk }, { h: "Momence, no sign-up", t: "int", hide: !mwOk }, { h: "Reasons", t: "text", w: 60, group: false }]);
+    return { title: "Weekly lead reconciliation", firstLabel: leaf[0], cols, rows, meta, sum: true, range: [a, b], ls, mwOk, groups: DS.slice(0, -1).map((D) => D[0]) };
   }
   const WK_TIP = {
     "Meta leads": "Meta leads under the Count switch: Momence website leads, or every Meta sign-up for Platform and Backend", "Google leads": "Google leads under the Count switch: Momence website leads, or every Google sign-up for Platform and Backend", "Platform leads": "Meta plus Google under the Count switch at the top. This is the number every other table uses.",
@@ -761,8 +766,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const dfmt = (d) => d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
     const opt = (v, lab, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(lab)}</option>`;
     return `<div class="wk-bar"><div class="wk-nav"><button class="wk-btn" data-wk="${u.wk + 1}" aria-label="Previous week">‹</button><span class="wk-range"><small>Reporting week</small>${dfmt(a)} – ${dfmt(b)}</span><button class="wk-btn" data-wk="${Math.max(0, u.wk - 1)}"${u.wk ? "" : " disabled"} aria-label="Next week">›</button>${u.wk ? '<button class="wk-link" data-wk="0">Latest</button>' : ""}</div>
-      <div class="wk-ctl"><label><span>Rows</span><select id="wkby">${Object.entries(WK_DIMS).map(([k, d]) => opt(k, d[0], u.wkBy === k)).join("")}</select></label>
-      <label><span>Split by</span><select id="wksplit">${opt("", "No split", !u.wkSplit)}${Object.entries(WK_DIMS).filter(([k]) => k !== u.wkBy).map(([k, d]) => opt(k, d[0], u.wkSplit === k)).join("")}</select></label>
+      <div class="wk-ctl"><div class="gb-build"><span class="gb-lab">Group by</span>${u.wkDims.map((k, i) => `${i ? '<span class="gb-arr">›</span>' : ""}<span class="gb-chip"><em>${i + 1}</em>${esc(WK_DIMS[k][0])}${i ? `<button data-wkup="${i}" title="Move up" aria-label="Move ${esc(WK_DIMS[k][0])} up">↑</button>` : ""}${u.wkDims.length > 1 ? `<button data-wkdel="${i}" title="Remove" aria-label="Remove ${esc(WK_DIMS[k][0])}">×</button>` : ""}</span>`).join("")}${Object.keys(WK_DIMS).some((k) => !u.wkDims.includes(k)) ? `<select id="wkadd" class="gb-add" aria-label="Add a grouping"><option value="">+ Add level</option>${Object.entries(WK_DIMS).filter(([k]) => !u.wkDims.includes(k)).map(([k, d]) => opt(k, d[0], false)).join("")}</select>` : ""}<span class="gb-pre">${[["Stage by city", ["city", "stage"]], ["By day", ["day"]], ["Platform › campaign", ["plat", "camp"]], ["Studio › stage group", ["studio", "sgroup"]]].map(([lab, d]) => `<button class="gb-p${d.join() === u.wkDims.join() ? " on" : ""}" data-wkpre="${d.join()}">${lab}</button>`).join("")}</span></div>
       <label class="wk-q"><span>Filter rows</span><input id="wkq" type="search" placeholder="Type to filter…" value="${esc(u.wkQ)}"></label>
       <label class="wk-chk"><input type="checkbox" id="wkhide"${u.wkHide ? " checked" : ""}> Hide empty rows</label></div></div>`;
   }
@@ -775,6 +779,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const legitTop = Object.keys(WK_WHY).filter((k) => WK_LEGIT.has(k) && tot.why[k]).sort((p, q) => tot.why[q] - tot.why[p]).map((k) => `${tot.why[k]} ${WK_WHY[k][0].toLowerCase()}`).slice(0, 2).join(", ");
     const kp = `<div class="wk-ks">${tile("Platform leads", fmt(tot.P), delta(tot.P, prev.P), "P", "hero")}${tile("Meta / Google", `${fmt(tot.M)}<em>/</em>${fmt(tot.G)}`, `<small class="muted">${pct(tot.M, tot.P)} from Meta</small>`, "P")}${tile("Sign-ups (backend)", fmt(tot.S), `<small class="muted">${fmt(tot.S - tot.P)} not counted</small>`, "S")}${tile("Left out, legitimate", fmt(tot.L), `<small class="muted">${esc(legitTop || "none")}</small>`, "L")}${tile("Unexplained gap", fmt(tot.U), tot.U ? '<small class="wk-dn">needs follow-up</small>' : '<small class="wk-up">nothing unexplained</small>', "U", tot.U ? "bad" : "good")}</div>`;
     // reuse the grid for sorting and grouping; add tooltips to headers
+    const gu = gridUI(state, "weekly"), sig = model.groups.join("|"); if (gu.sig !== sig) { gu.g = model.groups.slice(); gu.sig = sig; gu.flip = {}; gu.closedAll = false; }
     let grid = gridHTML("weekly", model, state);
     for (const [h, tip] of Object.entries(WK_TIP)) grid = grid.split(`title="${esc(h)}"`).join(`title="${esc(tip)}"`);
     const why = Object.keys(WK_WHY).filter((k) => tot.why[k]);
@@ -1183,8 +1188,9 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const vis = model.cols.map((c, i) => i).filter((i) => !model.cols[i].hide && (i === 0 || !gcols.includes(i)));
     const textCols = model.cols.map((c, i) => [c, i]).filter(([c, i]) => c.t === "text" && i > 0 && c.group !== false);
     const opt = (v, lab, sel) => `<option value="${esc(v)}"${sel ? " selected" : ""}>${esc(lab)}</option>`;
-    const gsel = (lvl) => `<select data-gby="${id}" data-lvl="${lvl}" aria-label="Group by${lvl ? ", then by" : ""}">${opt("", lvl ? "No second group" : "No grouping", !ui.g[lvl])}${textCols.filter(([c]) => !ui.g.slice(0, lvl).includes(c.h)).map(([c]) => opt(c.h, c.h, ui.g[lvl] === c.h)).join("")}</select>`;
-    const tools = `<div class="gtools"><label>Group by ${gsel(0)}</label>${ui.g[0] ? `<label>then ${gsel(1)}</label>` : ""}${ui.g.length ? `<button class="gbtn" data-gfold="${id}">${ui.closedAll ? "Expand all" : "Collapse all"}</button>` : ""}
+    const gsel = (lvl) => `<select data-gby="${id}" data-lvl="${lvl}" aria-label="Group by${lvl ? ", then by" : ""}">${opt("", lvl ? (ui.g[lvl] ? "Remove level" : "+ Add level") : "No grouping", !ui.g[lvl])}${textCols.filter(([c]) => !ui.g.slice(0, lvl).includes(c.h)).map(([c]) => opt(c.h, c.h, ui.g[lvl] === c.h)).join("")}</select>`;
+    const lv = []; for (let i = 0; i <= ui.g.length && i < textCols.length; i++) lv.push(i);
+    const tools = `<div class="gtools">${id === "weekly" ? "" : `<span class="gb-lab">Group by</span>`}${id === "weekly" ? [] : lv.map((i) => `${i ? '<span class="gb-arr">›</span>' : ""}${gsel(i)}`).join("")}${ui.g.length ? `<button class="gbtn" data-gfold="${id}">${ui.closedAll ? "Expand all" : "Collapse all"}</button>` : ""}
       <label>Sort by <select data-gsort="${id}" aria-label="Sort by">${model.cols.map((c) => opt(c.h, c.h, ui.sort && ui.sort[0] === c.h)).join("")}</select></label><button class="gbtn" data-gdir="${id}" aria-label="Reverse the order">${ui.sort && ui.sort[1] > 0 ? "↑ Low to high" : "↓ High to low"}</button><span class="muted sm">${fmt(model.rows.length)} rows</span></div>`;
     const head = `<thead><tr>${vis.map((i) => { const c = model.cols[i], on = ui.sort && ui.sort[0] === c.h; return `<th class="${c.t === "text" ? "" : "num "}sortable" data-gs="${id}" data-h="${esc(c.h)}" aria-sort="${on ? (ui.sort[1] > 0 ? "ascending" : "descending") : "none"}" title="${esc(c.h)}">${esc(i === 0 && model.firstLabel ? model.firstLabel : SHORT[c.h] || c.h)}${on ? (ui.sort[1] > 0 ? " ↑" : " ↓") : ""}</th>`; }).join("")}</tr></thead>`;
     const row = (ri) => { const r = model.rows[ri], m = (model.meta && model.meta[ri]) || {}; return `<tr${m.dd ? DD(m.dd.d, m.dd.v, m.dd.m || "leads", m.dd.p) : ""}>${vis.map((i) => { const c = model.cols[i], mk = MKEY[c.h]; return `<td class="${c.t === "text" ? (i === 0 ? "first" : "clip") : "num"}"${mk && m.dd ? ` data-m="${mk}"` : ""}>${cellHTML(model, c, i, r[i], m)}</td>`; }).join("")}</tr>`; };
@@ -1195,7 +1201,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
         if (typeof n === "number") { if (visible && shown < cap) { body += row(n); shown++; } continue; }
         if (!visible) continue;
         const open = isOpen(n), dd = n.meta;
-        body += `<tr class="grp l${n.lvl}${open ? " open" : ""}" data-gt="${id}" data-gk="${esc(n.path)}" tabindex="0"${dd ? DD(dd.d, dd.v, dd.m || "leads", dd.p) : ""}>${vis.map((i, j) => { const c = model.cols[i], mk = MKEY[c.h]; if (j === 0) return `<td class="first"><span class="chev">${open ? "▾" : "▸"}</span><b>${esc(n.k)}</b> <span class="muted sm">${n.rows.length}</span></td>`; return `<td class="${c.t === "text" ? "clip" : "num"}"${mk && dd ? ` data-m="${mk}"` : ""}>${c.t === "text" ? "" : `<b>${fmtCell(n.tot[i], c.t)}</b>`}</td>`; }).join("")}</tr>`;
+        body += `<tr style="--lv:${n.lvl}" class="grp l${n.lvl}${open ? " open" : ""}" data-gt="${id}" data-gk="${esc(n.path)}" tabindex="0"${dd ? DD(dd.d, dd.v, dd.m || "leads", dd.p) : ""}>${vis.map((i, j) => { const c = model.cols[i], mk = MKEY[c.h]; if (j === 0) return `<td class="first"><span class="chev">${open ? "▾" : "▸"}</span><b>${esc(n.k)}</b> <span class="muted sm">${n.rows.length}</span></td>`; return `<td class="${c.t === "text" ? "clip" : "num"}"${mk && dd ? ` data-m="${mk}"` : ""}>${c.t === "text" ? "" : `<b>${fmtCell(n.tot[i], c.t)}</b>`}</td>`; }).join("")}</tr>`;
         walk(n.kids, open);
       }
     };
@@ -1203,7 +1209,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
     const tot = model.sum !== false ? totalsRow(model) : null;
     const foot = tot ? `<tfoot><tr class="tot">${vis.map((i, j) => { const c = model.cols[i]; return `<td class="${c.t === "text" ? "" : "num"}">${j === 0 ? `Total <span class="muted sm">${fmt(model.rows.length)}</span>` : c.t === "text" ? "" : fmtCell(tot[i], c.t)}</td>`; }).join("")}</tr></tfoot>` : "";
     const more = !ui.all && shown >= cap ? `<p class="muted sm">Showing ${cap} of ${fmt(model.rows.length)} rows. <button class="lnk" data-gall="${id}">Show all</button></p>` : "";
-    return tools + `<div class="scroll"><table class="flat grid${gcols.length ? " grouped" : ""}">${head}<tbody>${body || `<tr><td colspan="${vis.length}" class="muted">Nothing in this view.</td></tr>`}</tbody>${foot}</table></div>` + more;
+    return tools + `<div class="scroll"><table class="flat grid${gcols.length ? " grouped" : ""}" style="--gd:${gcols.length}">${head}<tbody>${body || `<tr><td colspan="${vis.length}" class="muted">Nothing in this view.</td></tr>`}</tbody>${foot}</table></div>` + more;
   }
   function gridEvent(e, state, redraw) {
     const t = e.target;
@@ -1216,7 +1222,7 @@ select json_build_object('at', now(), 'u',(select json_agg(uk order by i) from u
   }
   function gridChange(e, state, redraw) {
     const t = e.target;
-    if (t.matches("[data-gby]")) { const ui = gridUI(state, t.dataset.gby), lvl = +t.dataset.lvl; ui.g = ui.g.slice(0, lvl); if (t.value) ui.g.push(t.value); ui.flip = {}; redraw(t.dataset.gby); return true; }
+    if (t.matches("[data-gby]")) { const ui = gridUI(state, t.dataset.gby), lvl = +t.dataset.lvl; if (t.value) { const g = ui.g.slice(); g[lvl] = t.value; ui.g = g.filter((h, i) => i <= lvl || h !== t.value); } else ui.g = ui.g.slice(0, lvl); ui.flip = {}; redraw(t.dataset.gby); return true; }
     if (t.matches("[data-gsort]")) { const ui = gridUI(state, t.dataset.gsort), m = tableModel(t.dataset.gsort, state), c = m && m.cols.find((x) => x.h === t.value); ui.sort = [t.value, c && c.t === "text" ? 1 : -1]; redraw(t.dataset.gsort); return true; }
     return false;
   }
@@ -1735,6 +1741,8 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
     (async () => { let d = null; try { d = root.claude && root.claude.use ? await root.claude.use("downloads") : null; } catch (e) { d = null; } if (!d) document.querySelectorAll(".needs-dl").forEach((b) => { b.hidden = true; }); })();
     document.addEventListener("click", (e) => {
       const f = state.f;
+      const wb = e.target.closest("[data-wkdel],[data-wkup],[data-wkpre]");
+      if (wb) { const u = state.ui, d = u.wkDims.slice(); if (wb.dataset.wkpre) u.wkDims = wb.dataset.wkpre.split(","); else if (wb.dataset.wkdel) { d.splice(+wb.dataset.wkdel, 1); u.wkDims = d; } else { const i = +wb.dataset.wkup; [d[i - 1], d[i]] = [d[i], d[i - 1]]; u.wkDims = d; } draw(); return; }
       const xb = e.target.closest("[data-exp]"); if (xb) { const det = xb.closest("details"); if (det) det.open = false; state.ddList = null; runExport(xb.dataset.exp, xb.dataset.fmt, state, toast); return; }
       if (!e.target.closest(".exp")) document.querySelectorAll("details.exp[open]").forEach((d) => { d.open = false; });
       if (dd && !dd.hidden) {
@@ -1779,8 +1787,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:24px}@media (m
       if (t.id === "ffrom" || t.id === "fto") { const fr = $("#ffrom").value, to = $("#fto").value; f.period = "custom"; f.from = fr; f.to = to; draw(); return; }
       if (t.matches("[data-num]")) { const v = t.value.trim(); f[t.dataset.num] = v === "" || isNaN(+v) || +v < 0 ? "" : String(+v); draw(); return; }
       if (t.id === "fq") { f.q = t.value.trim(); draw(); return; }
-      if (t.id === "wkby") { state.ui.wkBy = t.value; if (state.ui.wkSplit === t.value) state.ui.wkSplit = ""; if (state.grid) delete state.grid.weekly; draw(); return; }
-      if (t.id === "wksplit") { state.ui.wkSplit = t.value; if (state.grid) delete state.grid.weekly; draw(); return; }
+      if (t.id === "wkadd") { if (t.value) state.ui.wkDims = state.ui.wkDims.concat([t.value]); draw(); return; }
       if (t.id === "wkhide") { state.ui.wkHide = t.checked; draw(); return; }
     });
     document.addEventListener("input", (e) => {
