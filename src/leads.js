@@ -10,7 +10,11 @@ const NOTES = {
   supabase: "Every row of Supabase signup_submissions, from any source.",
   momence: "Every lead in Momence (both hosts), any source. Website sources are 8082 (Mumbai) and 11615 (Bengaluru)."
 };
-const state = { src: (location.hash.slice(1) || "meta"), data: {}, q: "", dups: false, from: "", to: "", sort: ["created_at", -1], shown: PAGE };
+// Dropdown filters per tab: [field, label]. Options and counts come from the loaded rows.
+const WEB = [["city", "City"], ["center", "Location"], ["platform", "Platform"], ["class_type", "Class"], ["lead_source", "Lead source"], ["utm_source", "UTM source"], ["utm_medium", "UTM medium"], ["utm_campaign", "Campaign"], ["placement", "Placement"], ["source_form", "Form"], ["webhook_ok", "Sent to Momence"]];
+const FILTERS = { meta: WEB, google: WEB, supabase: WEB, momence: [["host", "City"], ["stage", "Stage"], ["source_id", "Source id"], ["website_source", "Website source"]] };
+const BLR = /kenkere/i;
+const state = { src: (location.hash.slice(1) || "meta"), data: {}, q: "", dups: false, f: {}, from: "", to: "", sort: ["created_at", -1], shown: PAGE };
 if (!NOTES[state.src]) state.src = "meta";
 
 const fmt = (k, v) => {
@@ -32,6 +36,7 @@ async function load(src, fresh) {
     throw new Error("Admin key needed");
   }
   if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  if (src !== "momence") for (const r of j.rows) r.city = !r.center ? null : BLR.test(r.center) ? "Bengaluru" : "Mumbai";
   state.data[src] = j.rows;
   $("#stat").textContent = "Updated " + new Date(j.at).toLocaleTimeString("en-IN");
   tabCounts();
@@ -40,12 +45,40 @@ async function load(src, fresh) {
 
 function rows() {
   const all = state.data[state.src] || [], q = state.q.toLowerCase();
-  let out = all.filter((r) => (!state.dups || r.dup_n > 1)
+  const f = Object.entries(state.f).filter(([, v]) => v !== "");
+  let out = all.filter((r) => f.every(([k, v]) => val(r[k]) === v) && (!state.dups || r.dup_n > 1)
     && (!state.from || ist(r.created_at) >= state.from) && (!state.to || ist(r.created_at) <= state.to)
     && (!q || Object.values(r).some((v) => v != null && String(v).toLowerCase().includes(q))));
   const [k, d] = state.sort;
   out = out.slice().sort((a, b) => { const x = a[k], y = b[k]; if (x == y) return 0; if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : -1) * d; });
   return out;
+}
+
+const val = (v) => (v == null || v === "" ? "(blank)" : String(v));
+const disp = (v) => (v === "true" ? "Yes" : v === "false" ? "No" : v);
+
+// Each dropdown counts rows matching every other filter, so the numbers show what picking it would leave
+function drawFilters() {
+  const all = state.data[state.src] || [], defs = FILTERS[state.src];
+  $("#filters").innerHTML = defs.map(([k, l]) => {
+    const keep = state.f; state.f = { ...keep, [k]: "" }; const base = rows(); state.f = keep;
+    const c = new Map(); for (const r of base) c.set(val(r[k]), (c.get(val(r[k])) || 0) + 1);
+    if (!all.some((r) => r[k] != null && r[k] !== "")) return "";
+    const cur = state.f[k] || "", opts = [...c].sort((a, b) => b[1] - a[1]);
+    if (cur && !c.has(cur)) opts.push([cur, 0]);
+    return `<label class="fl${cur ? " set" : ""}">${esc(l)}<select data-k="${k}"><option value="">All (${base.length.toLocaleString("en-IN")})</option>${opts.map(([v, n]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(disp(v))} (${n.toLocaleString("en-IN")})</option>`).join("")}</select></label>`;
+  }).join("") + (Object.values(state.f).some(Boolean) || state.q || state.dups || state.from || state.to ? '<button id="clear" class="lnk">Clear all filters</button>' : "");
+}
+
+// Totals and splits for the filtered rows
+function drawSummary(list) {
+  const all = state.data[state.src] || [], people = new Set(list.map((r) => r.phone || r.email || r.id || r.lead_id)).size, dups = list.filter((r) => r.dup_n > 1).length;
+  const split = (k) => { const c = new Map(); for (const r of list) c.set(val(r[k]), (c.get(val(r[k])) || 0) + 1); return [...c].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([v, n]) => `<span class="chip">${esc(disp(v))} <b>${n.toLocaleString("en-IN")}</b></span>`).join(""); };
+  const tile = (l, v, s) => `<div class="tile"><span>${l}</span><b>${v.toLocaleString("en-IN")}</b>${s ? `<em>${s}</em>` : ""}</div>`;
+  const by = state.src === "momence" ? [["host", "By city"], ["stage", "By stage"]] : [["city", "By city"], ["center", "By location"], [state.src === "supabase" ? "platform" : "utm_campaign", state.src === "supabase" ? "By platform" : "By campaign"]];
+  $("#summary").innerHTML = tile("Rows", list.length, list.length === all.length ? "all rows" : "of " + all.length.toLocaleString("en-IN")) + tile("People", people, "unique phone/email") + tile("Duplicate rows", dups, list.length ? Math.round((dups / list.length) * 100) + "% of rows" : "")
+    + (state.src === "momence" ? tile("Members", list.filter((r) => r.member_id).length, "have a member id") : tile("Sent to Momence", list.filter((r) => r.webhook_ok).length, "webhook ok"))
+    + `<div class="splits">${by.map(([k, l]) => `<div><span>${l}</span>${split(k)}</div>`).join("")}</div>`;
 }
 
 function tabCounts() {
@@ -60,10 +93,9 @@ function draw() {
   tabCounts();
   $("#note").textContent = NOTES[state.src] + " Highlighted rows share a phone or email with another row (dup = rows for that person, # = which one).";
   const all = state.data[state.src];
-  if (!all) { $("#tbl").innerHTML = ""; return; }
+  if (!all) { $("#tbl").innerHTML = $("#filters").innerHTML = $("#summary").innerHTML = ""; return; }
   const list = rows(), cols = all.length ? Object.keys(all[0]) : [];
-  const dups = list.filter((r) => r.dup_n > 1).length, people = new Set(list.map((r) => (r.phone || r.email || r.id || r.lead_id))).size;
-  $("#count").textContent = `${list.length.toLocaleString("en-IN")} rows · ${dups.toLocaleString("en-IN")} duplicate rows · ~${people.toLocaleString("en-IN")} people`;
+  drawFilters(); drawSummary(list);
   const label = (c) => (c === "dup_n" ? "dup" : c === "dup_i" ? "#" : c.replace(/_/g, " "));
   const [sk, sd] = state.sort;
   const head = "<thead><tr>" + cols.map((c) => `<th data-k="${c}" class="${c === sk ? "on" : ""}" data-dir="${sd > 0 ? "▲" : "▼"}">${esc(label(c))}</th>`).join("") + "</tr></thead>";
@@ -74,7 +106,7 @@ function draw() {
 }
 
 async function show(src, fresh = false) {
-  state.src = src; state.shown = PAGE; location.hash = src;
+  state.src = src; state.shown = PAGE; state.f = {}; location.hash = src;
   draw();
   if (!state.data[src] || fresh) { try { await load(src, fresh); } catch (e) { $("#stat").textContent = "Error: " + e.message; } }
   if (state.src === src) draw();
@@ -94,6 +126,8 @@ let t; $("#q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeou
 $("#dups").addEventListener("change", (e) => { state.dups = e.target.checked; state.shown = PAGE; draw(); });
 $("#from").addEventListener("change", (e) => { state.from = e.target.value; state.shown = PAGE; draw(); });
 $("#to").addEventListener("change", (e) => { state.to = e.target.value; state.shown = PAGE; draw(); });
+$("#filters").addEventListener("change", (e) => { const k = e.target.dataset.k; if (k) { state.f[k] = e.target.value; state.shown = PAGE; draw(); } });
+$("#filters").addEventListener("click", (e) => { if (e.target.id !== "clear") return; state.f = {}; state.q = state.from = state.to = ""; state.dups = false; $("#q").value = $("#from").value = $("#to").value = ""; $("#dups").checked = false; state.shown = PAGE; draw(); });
 $("#more").addEventListener("click", () => { state.shown += PAGE * 3; draw(); });
 $("#refresh").addEventListener("click", () => show(state.src, true));
 $("#csv").addEventListener("click", csv);

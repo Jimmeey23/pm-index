@@ -20,11 +20,11 @@
     <input id="q" type="search" placeholder="Search any column…" aria-label="Search rows">
     <label><input type="checkbox" id="dups"> Duplicates only</label>
     <label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label>
-    <span id="count" class="count"></span>
   </div>
+  <div class="tools" id="filters"></div>
   <p id="note" class="note"></p>
 </header>
-<main><div class="scroll"><table id="tbl"></table></div><button id="more" class="btn ghost more" hidden>Show more rows</button></main>
+<main><section id="summary" class="summary"></section><div class="scroll"><table id="tbl"></table></div><button id="more" class="btn ghost more" hidden>Show more rows</button></main>
 <script type="module" src="/src/leads.js"></script>
 </body>
 </html>
