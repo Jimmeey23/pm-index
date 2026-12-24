@@ -76,12 +76,12 @@ function drawFilters() {
 // Totals and splits for the filtered rows
 function drawSummary(list) {
   const all = state.data[state.src] || [], people = new Set(list.map((r) => r.phone || r.email || r.id || r.lead_id)).size, dups = list.filter((r) => r.dup_n > 1).length;
-  const split = (k) => { const c = new Map(); for (const r of list) c.set(val(r[k]), (c.get(val(r[k])) || 0) + 1); return [...c].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([v, n]) => `<span class="chip">${esc(disp(v))} <b>${n.toLocaleString("en-IN")}</b></span>`).join(""); };
+  const split = (k) => { const c = new Map(); for (const r of list) c.set(val(r[k]), (c.get(val(r[k])) || 0) + 1); return [...c].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([v, n]) => `<li title="${esc(disp(v))}"><span>${esc(disp(v))}</span><b>${n.toLocaleString("en-IN")}</b><i style="width:${list.length ? (n / list.length) * 100 : 0}%"></i></li>`).join(""); };
   const tile = (l, v, s) => `<div class="tile"><span>${l}</span><b>${v.toLocaleString("en-IN")}</b>${s ? `<em>${s}</em>` : ""}</div>`;
   const by = state.src === "momence" ? [["host", "By city"], ["stage", "By stage"]] : [["city", "By city"], ["center", "By location"], [state.src === "supabase" ? "platform" : "utm_campaign", state.src === "supabase" ? "By platform" : "By campaign"]];
-  $("#summary").innerHTML = tile("Rows", list.length, list.length === all.length ? "all rows" : "of " + all.length.toLocaleString("en-IN")) + tile("People", people, "unique phone/email") + tile("Duplicate rows", dups, list.length ? Math.round((dups / list.length) * 100) + "% of rows" : "")
-    + (state.src === "momence" ? tile("Members", list.filter((r) => r.member_id).length, "have a member id") : tile("Sent to Momence", list.filter((r) => r.webhook_ok).length, "webhook ok"))
-    + `<div class="splits">${by.map(([k, l]) => `<div><span>${l}</span>${split(k)}</div>`).join("")}</div>`;
+  $("#summary").innerHTML = '<div class="kpis">' + tile("Rows", list.length, list.length === all.length ? "all rows" : "of " + all.length.toLocaleString("en-IN")) + tile("People", people, "unique phone/email") + tile("Duplicate rows", dups, list.length ? Math.round((dups / list.length) * 100) + "% of rows" : "")
+    + (state.src === "momence" ? tile("Members", list.filter((r) => r.member_id).length, "have a member id") : tile("Sent to Momence", list.filter((r) => r.webhook_ok).length, "webhook ok")) + "</div>"
+    + `<div class="splits">${by.map(([k, l]) => `<div class="brk"><h4>${l}</h4><ul>${split(k)}</ul></div>`).join("")}</div>`;
 }
 
 function tabCounts() {
