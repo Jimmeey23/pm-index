@@ -10,18 +10,18 @@
 <body>
 <header class="top">
   <div class="bar">
-    <div class="brand"><b>Raw leads</b><span>Every row from each source, duplicates included</span></div>
+    <div class="brand"><span class="mono" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 6h16M4 12h16M4 18h10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg></span><div><b>Raw leads</b><span>Every row from each source, duplicates included</span></div></div>
     <div class="acts"><span id="stat" class="stat"></span><button id="refresh" class="btn ghost">↻ Refresh</button><button id="csv" class="btn ghost">Download CSV</button><a class="btn" href="/">Dashboard →</a></div>
   </div>
   <nav class="tabs" id="tabs" role="tablist">
-    <button data-src="meta" role="tab">Meta leads</button><button data-src="google" role="tab">Google leads</button><button data-src="supabase" role="tab">Supabase leads</button><button data-src="momence" role="tab">Momence leads</button>
+    <button data-src="meta" role="tab" class="t-meta">Meta leads</button><button data-src="google" role="tab" class="t-google">Google leads</button><button data-src="supabase" role="tab" class="t-supa">Supabase leads</button><button data-src="momence" role="tab" class="t-mom">Momence leads</button>
   </nav>
-  <div class="tools">
+  <div class="panel"><div class="tools">
     <input id="q" type="search" placeholder="Search any column…" aria-label="Search rows">
-    <label><input type="checkbox" id="dups"> Duplicates only</label>
-    <label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label>
+    <label class="tog"><input type="checkbox" id="dups"><span>Duplicates only</span></label>
+    <label class="dt">From<input type="date" id="from"></label><label class="dt">To<input type="date" id="to"></label>
   </div>
-  <div class="tools" id="filters"></div>
+  <div class="tools fgrid" id="filters"></div></div>
   <p id="note" class="note"></p>
 </header>
 <main><section id="summary" class="summary"></section><div class="scroll"><table id="tbl"></table></div><button id="more" class="btn ghost more" hidden>Show more rows</button></main>
