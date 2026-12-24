@@ -67,7 +67,10 @@ function drawFilters() {
     const cur = state.f[k] || "", opts = [...c].sort((a, b) => b[1] - a[1]);
     if (cur && !c.has(cur)) opts.push([cur, 0]);
     return `<label class="fl${cur ? " set" : ""}">${esc(l)}<select data-k="${k}"><option value="">All (${base.length.toLocaleString("en-IN")})</option>${opts.map(([v, n]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(disp(v))} (${n.toLocaleString("en-IN")})</option>`).join("")}</select></label>`;
-  }).join("") + (Object.values(state.f).some(Boolean) || state.q || state.dups || state.from || state.to ? '<button id="clear" class="lnk">Clear all filters</button>' : "");
+  }).join("");
+  const n = Object.values(state.f).filter(Boolean).length + (state.from ? 1 : 0) + (state.to ? 1 : 0);
+  $("#fcount").hidden = !n; $("#fcount").textContent = n;
+  $("#clear").hidden = !(n || state.q || state.dups);
 }
 
 // Totals and splits for the filtered rows
@@ -127,7 +130,8 @@ $("#dups").addEventListener("change", (e) => { state.dups = e.target.checked; st
 $("#from").addEventListener("change", (e) => { state.from = e.target.value; state.shown = PAGE; draw(); });
 $("#to").addEventListener("change", (e) => { state.to = e.target.value; state.shown = PAGE; draw(); });
 $("#filters").addEventListener("change", (e) => { const k = e.target.dataset.k; if (k) { state.f[k] = e.target.value; state.shown = PAGE; draw(); } });
-$("#filters").addEventListener("click", (e) => { if (e.target.id !== "clear") return; state.f = {}; state.q = state.from = state.to = ""; state.dups = false; $("#q").value = $("#from").value = $("#to").value = ""; $("#dups").checked = false; state.shown = PAGE; draw(); });
+$("#ftog").addEventListener("click", () => { const b = $("#ftog"), o = b.getAttribute("aria-expanded") !== "true"; b.setAttribute("aria-expanded", o); $("#fbox").hidden = !o; });
+$("#clear").addEventListener("click", () => { state.f = {}; state.q = state.from = state.to = ""; state.dups = false; $("#q").value = $("#from").value = $("#to").value = ""; $("#dups").checked = false; state.shown = PAGE; draw(); });
 $("#more").addEventListener("click", () => { state.shown += PAGE * 3; draw(); });
 $("#refresh").addEventListener("click", () => show(state.src, true));
 $("#csv").addEventListener("click", csv);

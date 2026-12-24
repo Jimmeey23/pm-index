@@ -24,10 +24,20 @@ body{margin:0;font:13.5px/1.45 "Inter Variable",ui-sans-serif,system-ui,-apple-s
 input:focus,select:focus{outline:2px solid color-mix(in srgb,var(--acc) 40%,transparent);outline-offset:1px}
 .dt,.fl{display:flex;flex-direction:column;gap:3px;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--ink3)}
 .dt input,.fl select{height:32px;font:inherit;font-size:12.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 8px}
-.fl select{max-width:200px}.fl.set select{border-color:var(--acc);background:var(--accbg);color:var(--acc)}
+.fl.set select{border-color:var(--acc);background:var(--accbg);color:var(--acc)}
 .tog{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-weight:500;color:var(--ink2);background:var(--bg)}
 .tog:has(input:checked){border-color:var(--warn);background:var(--warnbg);color:var(--warn)}.tog input{accent-color:var(--warn);margin:0}
-.fgrid{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}.fgrid:empty{display:none}
+.ftog{display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font:inherit;font-weight:600;color:var(--ink2);background:var(--bg)}
+.ftog:hover{border-color:var(--ink3)}.ftog svg{transition:transform .15s}.ftog[aria-expanded=true] svg{transform:rotate(180deg)}
+.ftog i{font-style:normal;font-size:11px;color:#fff;background:var(--acc);border-radius:999px;padding:0 7px;line-height:18px}
+@media (prefers-color-scheme:dark){.ftog i{color:var(--bg)}}
+.fbox{display:grid;grid-template-columns:auto 1fr;gap:14px 20px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}.fbox[hidden]{display:none}
+.fsec h4{margin:0 0 6px;font-size:11px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.05em}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px 12px}
+.fsec:first-child .fgrid{grid-template-columns:repeat(2,150px)}
+.fsec:first-child{padding-right:20px;border-right:1px solid var(--line)}
+.fl select{max-width:none;width:100%}.dt input{width:100%}
+@media (max-width:900px){.fbox{grid-template-columns:1fr}.fsec:first-child{border-right:0;padding-right:0}}
 .lnk{border:0;background:none;color:var(--acc);cursor:pointer;font:inherit;font-weight:600;height:32px}
 .note{margin:8px 2px 10px;color:var(--ink3);font-size:12px}
 main{padding:4px 24px 32px}
