@@ -309,9 +309,3 @@ table.grid td.first{min-width:160px;max-width:320px}
 .gb-pre{margin-left:0}
 img,video,svg,canvas{max-width:100%}
 @media (max-width:720px){.wk-ks{grid-template-columns:repeat(2,minmax(0,1fr))!important}.wk-ks .hero{grid-column:1/-1}table.grid td.first{min-width:130px}.card{padding-left:14px;padding-right:14px}}
-.wk-k.on{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 8%,var(--card))}
-.wk-dups{margin:12px 0;padding:12px;border:1px solid color-mix(in srgb,var(--brand) 30%,var(--line));border-radius:14px;background:color-mix(in srgb,var(--brand) 3%,var(--card))}
-.wk-dups-h{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin-bottom:8px}
-.wk-dups-t{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.wk-dups-t thead th{position:sticky;top:0;background:var(--card);z-index:1}
-.wk-dups-t tr.ddr{cursor:pointer}.wk-dups-t tr.ddr:hover td{background:color-mix(in srgb,var(--brand) 6%,var(--card))}
