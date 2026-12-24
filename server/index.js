@@ -23,6 +23,7 @@ const SHEETS = {
 };
 
 const LEADS_SQL = fs.readFileSync(path.join(here, "leads.sql"), "utf8");
+const RAW_SQL = fs.readFileSync(path.join(here, "raw-leads.sql"), "utf8");
 // Percent-encode the password so special characters (@ # / ? % :) work even if pasted raw
 function encodeDbUrl(u) {
   const m = /^(postgres(?:ql)?:\/\/)([^:\/@]+):(.*)@([^@]+)$/.exec(String(u).trim().replace(/^["']|["']$/g, ""));
@@ -60,6 +61,24 @@ app.get("/api/leads", async (req, res) => {
   } catch (e) {
     console.error("leads query failed:", e.message);
     res.status(502).json({ code: "query-failed", error: "The database query failed", detail: e.code || (/Invalid URL/.test(e.message) ? "DATABASE_URL is not a valid connection string" : "see server logs") });
+  }
+});
+
+// Raw lead rows (with contact details) for the /leads page. Locked by ADMIN_KEY when it is set.
+const RAW_SOURCES = ["meta", "google", "supabase", "momence"];
+app.get("/api/raw-leads", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const key = process.env.ADMIN_KEY;
+  if (key && req.get("x-admin-key") !== key) return res.status(401).json({ code: "key", error: "Enter the admin key to see raw leads" });
+  if (!pool) return res.status(503).json({ error: "DATABASE_URL is not set" });
+  const src = String(req.query.src || "");
+  if (!RAW_SOURCES.includes(src)) return res.status(400).json({ error: "src must be one of " + RAW_SOURCES.join(", ") });
+  try {
+    const rows = await cached("raw:" + src, async () => (await pool.query(RAW_SQL, [src])).rows[0].j, req.query.fresh === "1");
+    res.json({ src, at: new Date().toISOString(), rows });
+  } catch (e) {
+    console.error("raw-leads query failed:", e.message);
+    res.status(502).json({ error: "The database query failed", detail: e.code || "see server logs" });
   }
 });
 

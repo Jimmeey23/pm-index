@@ -10,6 +10,6 @@ export default defineConfig({
     target: "es2020",
     sourcemap: false,
     chunkSizeWarningLimit: 1600,
-    rollupOptions: { input: { main: "index.html", live: "live.html" }, output: { manualChunks: { pdf: ["jspdf", "jspdf-autotable"], xlsx: ["xlsx-js-style"] } } }
+    rollupOptions: { input: { main: "index.html", live: "live.html", leads: "leads.html" }, output: { manualChunks: { pdf: ["jspdf", "jspdf-autotable"], xlsx: ["xlsx-js-style"] } } }
   }
 });

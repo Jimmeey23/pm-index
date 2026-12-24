@@ -3,5 +3,5 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "rewrites": [{ "source": "/api/(.*)", "destination": "/api" }],
-  "functions": { "api/index.js": { "includeFiles": "{server/leads.sql,public/legacy/data_spend.js}", "maxDuration": 60 } }
+  "functions": { "api/index.js": { "includeFiles": "{server/leads.sql,server/raw-leads.sql,public/legacy/data_spend.js}", "maxDuration": 60 } }
 }

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.svg">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Raw leads · Physique 57</title>
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <div class="brand"><b>Raw leads</b><span>Every row from each source, duplicates included</span></div>
+    <div class="acts"><span id="stat" class="stat"></span><button id="refresh" class="btn ghost">↻ Refresh</button><button id="csv" class="btn ghost">Download CSV</button><a class="btn" href="/">Dashboard →</a></div>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist">
+    <button data-src="meta" role="tab">Meta leads</button><button data-src="google" role="tab">Google leads</button><button data-src="supabase" role="tab">Supabase leads</button><button data-src="momence" role="tab">Momence leads</button>
+  </nav>
+  <div class="tools">
+    <input id="q" type="search" placeholder="Search any column…" aria-label="Search rows">
+    <label><input type="checkbox" id="dups"> Duplicates only</label>
+    <label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label>
+    <span id="count" class="count"></span>
+  </div>
+  <p id="note" class="note"></p>
+</header>
+<main><div class="scroll"><table id="tbl"></table></div><button id="more" class="btn ghost more" hidden>Show more rows</button></main>
+<script type="module" src="/src/leads.js"></script>
+</body>
+</html>
